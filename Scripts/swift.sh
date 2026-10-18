@@ -5,8 +5,8 @@
 #   usr/lib/swift/pm/*/*.private.swiftinterface -> old PackageDescription API, manifest link errors
 # While they exist, this runs an APFS clone of the CLT with them removed (instant, no extra disk).
 # Permanent fix (then this script just execs swift):
-#   sudo mkdir -p /Library/Developer/CommandLineTools-stale
-#   Scripts/swift.sh --list-stale | while read f; do sudo mv "/Library/Developer/CommandLineTools/$f" /Library/Developer/CommandLineTools-stale/; done
+#   Scripts/swift.sh --list-stale | while read f; do B="/Library/Developer/CommandLineTools-stale/$f"; \
+#     sudo mkdir -p "$(dirname "$B")" && sudo mv "/Library/Developer/CommandLineTools/$f" "$B"; done
 set -euo pipefail
 
 CLT=/Library/Developer/CommandLineTools
