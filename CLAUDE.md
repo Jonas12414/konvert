@@ -25,7 +25,7 @@ ships without module files here.
   `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming), `Tools` (helper CLIs:
   bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing),
   `Converters/DocumentConverter` (AppKit importers, SVG), `Converters/PDFConverter` (pages → images, text,
-  smaller), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
+  smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
 - `ChildConversion.swift`: document/PDF conversions (AppKit/TextKit/PDFKit can hang or crash) run in the bundled
   `Contents/MacOS/konvert-cli` child via `Tools.run/capture(timeout:)`, 60 s, killed on timeout; toast
