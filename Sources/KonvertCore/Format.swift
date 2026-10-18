@@ -69,7 +69,7 @@ public extension Format {
     static let all: [Format] = [
         .jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico, .icns,
         .pdf, .smallerPDF, .combinedPDF, .docx, .rtf, .odt, .txt, .html,
-        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac,
+        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac, .csv,
     ]
 
     static func with(id: String) -> Format? {
