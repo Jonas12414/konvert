@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 public final class ConversionEngine: Sendable {
     public static let shared = ConversionEngine(converters: [
-        ImageConverter(), DocumentConverter(), PDFConverter(), MediaConverter(),
+        ImageConverter(), DocumentConverter(), PDFConverter(), MediaConverter(), OfficeConverter(),
     ])
 
     private let converters: [any Converter]
