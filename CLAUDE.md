@@ -1,0 +1,33 @@
+# Konvert
+
+Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files → format wheel → drop.
+Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
+
+## Build / run / test (no Xcode, SwiftPM only)
+```bash
+Scripts/test.sh                 # Swift Testing suite
+Scripts/run.sh                  # package build/Konvert.app (ad-hoc signed) + relaunch
+Scripts/swift.sh build -c release --product konvert-cli
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format, pass/fail + timing
+log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
+```
+Always use `Scripts/swift.sh`, never bare `swift`. This Mac's CLT 26.2 install contains stale 2023/24 files
+(`module.modulemap`, `*.private.swiftinterface`) that break builds. The wrapper runs an APFS clone of the CLT
+with them removed. `Scripts/swift.sh --list-stale` shows them; the header of `Scripts/swift.sh` has the
+permanent sudo fix. `Scripts/test.sh` also disables cross-import overlays, because `_Testing_Foundation.framework`
+ships without module files here.
+
+## Layout
+- `Sources/KonvertCore`: UI-free engine. `Format` (catalog + wheel order), `Converter` protocol,
+  `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming), `Tools` (helper CLIs:
+  bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing).
+- `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount),
+  `Wheel.swift` (non-activating panel + `WheelView` drop targets; release detected by polling mouse buttons),
+  `AppModel` (runs conversions, 4 in parallel), `Toast`, `Settings` (`Prefs` keys).
+- `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
+
+## Rules
+- Every new conversion: converter in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
+- Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
+- Never overwrite user files. Output goes next to the original unless a directory is passed.
+- Never name or style it like Tangerine.
