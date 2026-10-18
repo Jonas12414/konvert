@@ -57,7 +57,7 @@ final class AppModel {
         if format == .combinedPDF {
             Task {
                 do {
-                    finish(outputs: [try await engine.combineToPDF(pending, options: options)], errors: [], format: format)
+                    finish(outputs: [try await engine.combineToPDFIsolated(pending, options: options)], errors: [], format: format)
                 } catch {
                     Log.convert.error("\(error.localizedDescription, privacy: .public)")
                     finish(outputs: [], errors: [error.localizedDescription], format: format)
@@ -74,7 +74,7 @@ final class AppModel {
                 func enqueue() {
                     guard let url = queue.next() else { return }
                     group.addTask {
-                        do { return .success(try await engine.convert(url, to: format, options: options)) }
+                        do { return .success(try await engine.convertIsolated(url, to: format, options: options)) }
                         catch { return .failure(error) }
                     }
                 }

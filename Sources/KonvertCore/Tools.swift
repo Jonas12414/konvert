@@ -4,7 +4,13 @@ import Foundation
 /// Contents/Resources/Tools; dev builds fall back to Homebrew.
 public enum Tools {
     public static func path(_ name: String) -> String? {
+        if name.hasPrefix("/") { return FileManager.default.isExecutableFile(atPath: name) ? name : nil }
         var candidates: [String] = []
+        // Sibling helper executables (konvert-cli lives next to the app binary in Contents/MacOS,
+        // and next to the test/dev binaries in .build).
+        if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
+            candidates.append(directory.appendingPathComponent(name).path)
+        }
         if let resources = Bundle.main.resourceURL {
             candidates.append(resources.appendingPathComponent("Tools/\(name)").path)
         }
@@ -14,17 +20,31 @@ public enum Tools {
 
     /// Runs a tool to completion. stderr goes to a temp file, so chatty tools can't fill a
     /// pipe buffer and deadlock. `onStdoutLine` receives stdout line by line (ffmpeg -progress).
-    public static func run(_ name: String, _ arguments: [String],
+    /// With `timeout`, a tool still running after that many seconds is killed (SIGTERM, then SIGKILL
+    /// after 2 s) and `ConversionError.timedOut` is thrown. A tool that dies from a signal throws
+    /// `ConversionError.crashed`.
+    public static func run(_ name: String, _ arguments: [String], timeout: TimeInterval? = nil,
+                           environment: [String: String]? = nil,
                            onStdoutLine: (@Sendable (Substring) -> Void)? = nil) async throws {
-        _ = try await execute(name, arguments, captureStdout: false, onStdoutLine: onStdoutLine)
+        _ = try await execute(name, arguments, captureStdout: false, timeout: timeout, environment: environment,
+                              onStdoutLine: onStdoutLine)
     }
 
-    /// Runs a tool and returns its stdout.
-    public static func capture(_ name: String, _ arguments: [String]) async throws -> String {
-        try await execute(name, arguments, captureStdout: true, onStdoutLine: nil)
+    /// Runs a tool and returns its stdout. Same timeout behaviour as `run`.
+    public static func capture(_ name: String, _ arguments: [String], timeout: TimeInterval? = nil,
+                               environment: [String: String]? = nil) async throws -> String {
+        try await execute(name, arguments, captureStdout: true, timeout: timeout, environment: environment, onStdoutLine: nil)
+    }
+
+    private final class TimeoutFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var fired: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func fire() { lock.lock(); value = true; lock.unlock() }
     }
 
     private static func execute(_ name: String, _ arguments: [String], captureStdout: Bool,
+                                timeout: TimeInterval?, environment: [String: String]?,
                                 onStdoutLine: (@Sendable (Substring) -> Void)?) async throws -> String {
         guard let executable = path(name) else { throw ConversionError.toolMissing(name) }
         let fm = FileManager.default
@@ -46,6 +66,8 @@ public enum Tools {
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
             process.standardInput = FileHandle.nullDevice
+            if let environment { process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 } }
+            let timedOut = TimeoutFlag()
             process.standardError = stderrHandle
             if let pipe, let lines {
                 process.standardOutput = pipe
@@ -57,7 +79,11 @@ public enum Tools {
                 pipe?.fileHandleForReading.readabilityHandler = nil
                 try? stderrHandle.close()
                 try? stdoutHandle.close()
-                if finished.terminationStatus == 0 {
+                if timedOut.fired {
+                    continuation.resume(throwing: ConversionError.timedOut(tool: name, seconds: timeout ?? 0))
+                } else if finished.terminationReason == .uncaughtSignal {
+                    continuation.resume(throwing: ConversionError.crashed(tool: name, signal: finished.terminationStatus))
+                } else if finished.terminationStatus == 0 {
                     continuation.resume()
                 } else {
                     let output = (try? String(contentsOf: stderrLog, encoding: .utf8)) ?? ""
@@ -67,6 +93,17 @@ public enum Tools {
             }
             do {
                 try process.run()
+                if let timeout {
+                    let pid = process.processIdentifier
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                        guard process.isRunning else { return }
+                        timedOut.fire()
+                        process.terminate()
+                        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                            if process.isRunning { kill(pid, SIGKILL) }
+                        }
+                    }
+                }
             } catch {
                 try? stderrHandle.close()
                 try? stdoutHandle.close()

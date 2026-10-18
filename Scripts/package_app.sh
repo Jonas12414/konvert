@@ -14,6 +14,7 @@ APP_IDENTITY=${APP_IDENTITY:-}
 source "$ROOT/version.env"
 
 "$ROOT/Scripts/swift.sh" build -c "$CONF" --product "$APP_NAME"
+"$ROOT/Scripts/swift.sh" build -c "$CONF" --product konvert-cli
 BIN_DIR=$("$ROOT/Scripts/swift.sh" build -c "$CONF" --show-bin-path)
 
 APP="$ROOT/build/${APP_NAME}.app"
@@ -43,6 +44,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+# Document/PDF conversions run in this child process (60 s timeout, killed on hang), see ChildConversion.swift.
+cp "$BIN_DIR/konvert-cli" "$APP/Contents/MacOS/konvert-cli"
 [[ -f "$ROOT/Resources/AppIcon.icns" ]] && cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 # Helper tools: Vendor/Tools/* (release builds, see docs/PLAN.md) override nothing at
@@ -64,6 +67,7 @@ fi
 for tool in "$APP"/Contents/Resources/Tools/*; do
   [[ -f "$tool" ]] && codesign "${SIGN[@]}" "$tool"
 done
+codesign "${SIGN[@]}" "$APP/Contents/MacOS/konvert-cli"
 codesign "${SIGN[@]}" "$APP"
 
 echo "Created $APP"
