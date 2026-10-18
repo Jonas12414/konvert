@@ -35,7 +35,8 @@ public final class ConversionEngine: Sendable {
         var allowedPerFile: [Set<String>] = []
         for url in urls {
             guard let type = Self.contentType(of: url) else { return [] }
-            let outputs = formats(for: type)
+            let blocked = converters.reduce(into: Set<Format>()) { $0.formUnion($1.unavailableOutputs(for: url)) }
+            let outputs = formats(for: type).filter { !blocked.contains($0) }
             var allowed = Set(outputs.map(\.id))
             if let own = Format.matching(type) { allowed.insert(own.id) }
             allowedPerFile.append(allowed)
