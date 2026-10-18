@@ -11,6 +11,7 @@ Scripts/install.sh              # package + install to /Applications + relaunch 
 Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
 Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format, pass/fail + timing
+Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 ```
 Always use `Scripts/swift.sh`, never bare `swift`. This Mac's CLT 26.2 install contains stale 2023/24 files
@@ -26,6 +27,9 @@ ships without module files here.
   `Converters/DocumentConverter` (AppKit importers, SVG), `Converters/PDFConverter` (pages → images, text,
   smaller), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
+- `ChildConversion.swift`: document/PDF conversions (AppKit/TextKit/PDFKit can hang or crash) run in the bundled
+  `Contents/MacOS/konvert-cli` child via `Tools.run/capture(timeout:)`, 60 s, killed on timeout; toast
+  "Couldn't convert X (took too long)". Images and media stay in-process. `convert|combine --json` is the child protocol.
 - `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount),
   `Wheel.swift` (non-activating panel + `WheelView` drop targets; release detected by polling mouse buttons),
   `AppModel` (runs conversions, 4 in parallel), `Toast`, `Settings` (`Prefs` keys).
