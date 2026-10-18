@@ -128,7 +128,7 @@ import Testing
     @Test func svgToVectorPDFAndCrispPNG() async throws {
         let svg = try write(##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#f60"/></svg>"##,
                             as: "svg")
-        #expect(engine.formats(for: [svg]) == [.jpg, .png, .pdf])
+        #expect(engine.formats(for: [svg]) == [.png, .pdf, .jpg])
         let document = try pdf(try await engine.convert(svg, to: .pdf))
         let box = try #require(document.page(at: 0)).bounds(for: .mediaBox)
         #expect(box.size == CGSize(width: 120, height: 80))

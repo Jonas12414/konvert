@@ -21,8 +21,32 @@ final class ToastController {
         return panel
     }()
     private var hideTask: Task<Void, Never>?
+    private var workingText = ""
+    private var shownPercent = -1
+
+    /// Updates the running toast with a percentage, at most once per percent.
+    func progress(_ value: Double) {
+        let percent = Int((value * 100).rounded(.down))
+        guard percent != shownPercent, panel.isVisible, !workingText.isEmpty else { return }
+        shownPercent = percent
+        render("\(workingText) \(percent) %", style: .working)
+    }
 
     func show(_ text: String, style: ToastStyle) {
+        workingText = style == .working ? text : ""
+        shownPercent = -1
+        render(text, style: style)
+
+        hideTask?.cancel()
+        guard style != .working else { return }
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(style == .failed ? 5 : 2))
+            guard !Task.isCancelled else { return }
+            self?.panel.orderOut(nil)
+        }
+    }
+
+    private func render(_ text: String, style: ToastStyle) {
         let host = NSHostingView(rootView: ToastView(text: text, style: style))
         panel.contentView = host
         let size = host.fittingSize
@@ -32,14 +56,6 @@ final class ToastController {
         panel.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.minY + 72, width: size.width, height: size.height),
                        display: true)
         panel.orderFrontRegardless()
-
-        hideTask?.cancel()
-        guard style != .working else { return }
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(style == .failed ? 5 : 2))
-            guard !Task.isCancelled else { return }
-            self?.panel.orderOut(nil)
-        }
     }
 }
 
