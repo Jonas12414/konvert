@@ -73,10 +73,14 @@ enum Imaging {
         if opaqueFormats.contains(format) && image.hasAlpha {
             image = try flattened(image)
         }
+        try encode(image, as: format, quality: quality, metadata: carriedMetadata(source, index), to: url)
+    }
+
+    static func encode(_ image: CGImage, as format: Format, quality: Double, metadata: [CFString: Any] = [:], to url: URL) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.typeIdentifier as CFString, 1, nil) else {
             throw ConversionError.encodeFailed(format.name)
         }
-        var props = carriedMetadata(source, index)
+        var props = metadata
         if lossyFormats.contains(format) {
             props[kCGImageDestinationLossyCompressionQuality] = quality
         }
