@@ -120,6 +120,19 @@ struct MediaConverterTests {
         #expect(engine.formats(for: [try await tone("a.wav")]) == [.mp3, .m4a, .aiff, .flac])
     }
 
+    @Test func silentVideoOffersNoAudioTargets() async throws {
+        let url = try Fixture.directory().appendingPathComponent("silent.mp4")
+        try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                                       "-i", "testsrc=duration=1:size=160x120:rate=10", "-c:v", "libx264",
+                                       "-pix_fmt", "yuv420p", "-an", url.path])
+        #expect(MediaConverter.hasAudioStream(url) == false)
+        #expect(engine.formats(for: [url]) == [.mov, .gif])
+        // A video with sound keeps them; a silent + a sounding selection offers only the shared formats.
+        let loud = try await clip("loud.mp4")
+        #expect(engine.formats(for: [loud]).contains(.mp3))
+        #expect(!engine.formats(for: [url, loud]).contains(.mp3))
+    }
+
     @Test func movToMP4IsALosslessRewrap() async throws {
         let mp4 = try await engine.convert(try await clip("phone.mov"), to: .mp4)
         let probe = try await Probe.inspect(mp4)
