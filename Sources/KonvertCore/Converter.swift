@@ -42,6 +42,12 @@ public enum ConversionError: LocalizedError, Sendable {
     case toolMissing(String)
     case toolFailed(tool: String, message: String)
     case nothingToGain(String)
+    case timedOut(tool: String, seconds: TimeInterval)
+    case crashed(tool: String, signal: Int32)
+    /// A conversion in the isolated child process hung or died: "Couldn't convert X (took too long)".
+    case isolatedFailure(file: String, reason: String)
+    /// An error message produced by the child process, passed through verbatim.
+    case reported(String)
 
     public var errorDescription: String? {
         switch self {
@@ -51,6 +57,10 @@ public enum ConversionError: LocalizedError, Sendable {
         case .toolMissing(let tool): "Missing helper tool: \(tool)"
         case .toolFailed(let tool, let message): "\(tool) failed: \(message)"
         case .nothingToGain(let message): message
+        case .timedOut(let tool, let seconds): "\(tool) timed out after \(Int(seconds)) s"
+        case .crashed(let tool, let signal): "\(tool) crashed (signal \(signal))"
+        case .reported(let message): message
+        case .isolatedFailure(let file, let reason): "Couldn't convert \(file) (\(reason))"
         }
     }
 }
