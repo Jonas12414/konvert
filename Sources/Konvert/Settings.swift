@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 enum Prefs {
@@ -14,11 +15,20 @@ struct SettingsView: View {
     @AppStorage(Prefs.qualityKey) private var quality = 0.85
     @AppStorage(Prefs.playSoundKey) private var playSound = true
     @AppStorage(Prefs.revealKey) private var revealInFinder = false
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
 
     var body: some View {
         Form {
             Section("Gesture") {
                 LabeledContent("Convert", value: "Hold ⇧ Shift while dragging files")
+            }
+            Section("App") {
+                Toggle("Open at login", isOn: $openAtLogin)
+                    .onChange(of: openAtLogin) { _, enabled in setOpenAtLogin(enabled) }
+                if let loginError {
+                    Text(loginError).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Output") {
                 LabeledContent("Quality (JPG, HEIC, WebP)") {
@@ -36,5 +46,15 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize()
+    }
+
+    private func setOpenAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch {
+            loginError = "Couldn't change the login item: \(error.localizedDescription). Install Konvert in /Applications first."
+            openAtLogin = SMAppService.mainApp.status == .enabled
+        }
     }
 }

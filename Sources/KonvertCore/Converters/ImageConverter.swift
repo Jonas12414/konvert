@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 public struct ImageConverter: Converter {
     public init() {}
 
+    /// Wheel order: most used first.
+    static let wheel: [Format] = [.jpg, .png, .heic, .webp, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2]
     static let readableTypes = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
     static let writableTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
     static let hasCWebP = Tools.path("cwebp") != nil
@@ -20,10 +22,10 @@ public struct ImageConverter: Converter {
 
     public func outputs(for type: UTType) -> [Format] {
         guard type.conforms(to: .image), Self.readableTypes.contains(type.identifier) else { return [] }
-        return Format.all.filter { $0.typeIdentifier != type.identifier && Self.canWrite($0) }
+        return Self.wheel.filter { $0.typeIdentifier != type.identifier && Self.canWrite($0) }
     }
 
-    public func convert(_ request: ConversionRequest) async throws {
+    public func convert(_ request: ConversionRequest) async throws -> URL {
         guard let source = CGImageSourceCreateWithURL(request.input as CFURL, nil),
               CGImageSourceGetCount(source) > 0
         else {
@@ -41,6 +43,7 @@ public struct ImageConverter: Converter {
         default:
             try Imaging.write(source, as: request.format, quality: request.options.quality, to: request.output)
         }
+        return request.output
     }
 
     private func writeWebP(_ source: CGImageSource, _ request: ConversionRequest) async throws {

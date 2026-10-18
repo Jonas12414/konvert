@@ -41,11 +41,30 @@ final class AppModel {
 
     func convert(_ urls: [URL], to format: Format) {
         let engine = engine
-        let options = ConversionOptions(quality: Prefs.quality)
         let pending = urls.filter { !engine.isAlready($0, format) }
         guard !pending.isEmpty else { return }
-        toast.show(pending.count == 1 ? "Converting to \(format.name)…" : "Converting \(pending.count) files to \(format.name)…",
-                   style: .working)
+        let label = format == .combinedPDF ? "Combining \(pending.count) files into one PDF…"
+            : pending.count == 1 ? "Converting to \(format.name)…" : "Converting \(pending.count) files to \(format.name)…"
+        toast.show(label, style: .working)
+        // Only a single conversion (or a combine) reports a meaningful percentage.
+        let reportsProgress = pending.count == 1 || format == .combinedPDF
+        let toast = toast
+        let report: @Sendable (Double) -> Void = { value in
+            Task { @MainActor in toast.progress(value) }
+        }
+        let options = ConversionOptions(quality: Prefs.quality, progress: reportsProgress ? report : nil)
+
+        if format == .combinedPDF {
+            Task {
+                do {
+                    finish(outputs: [try await engine.combineToPDF(pending, options: options)], errors: [], format: format)
+                } catch {
+                    Log.convert.error("\(error.localizedDescription, privacy: .public)")
+                    finish(outputs: [], errors: [error.localizedDescription], format: format)
+                }
+            }
+            return
+        }
 
         Task {
             var outputs: [URL] = []

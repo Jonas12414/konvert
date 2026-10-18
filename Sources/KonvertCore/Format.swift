@@ -5,21 +5,27 @@ public enum FormatKind: String, Sendable, CaseIterable {
     case image, document, audio, video, archive, data
 }
 
-/// An output format a file can be converted to. `id` doubles as the file extension.
+/// An output format a file can be converted to.
 public struct Format: Hashable, Sendable, Identifiable, CustomStringConvertible {
     public let id: String
+    /// Label on the wheel.
     public let name: String
     public let typeIdentifier: String
     public let kind: FormatKind
+    public let fileExtension: String
+    /// Appended to the output's base name, so e.g. a compressed PDF doesn't look like a duplicate.
+    public let nameSuffix: String
 
-    public init(id: String, name: String, typeIdentifier: String, kind: FormatKind) {
+    public init(id: String, name: String, typeIdentifier: String, kind: FormatKind,
+                fileExtension: String? = nil, nameSuffix: String = "") {
         self.id = id
         self.name = name
         self.typeIdentifier = typeIdentifier
         self.kind = kind
+        self.fileExtension = fileExtension ?? id
+        self.nameSuffix = nameSuffix
     }
 
-    public var fileExtension: String { id }
     public var utType: UTType? { UTType(typeIdentifier) }
     public var description: String { id }
 
@@ -38,19 +44,37 @@ public extension Format {
     static let jp2 = Format(id: "jp2", name: "JPEG 2000", typeIdentifier: "public.jpeg-2000", kind: .image)
     static let ico = Format(id: "ico", name: "ICO", typeIdentifier: "com.microsoft.ico", kind: .image)
     static let icns = Format(id: "icns", name: "ICNS", typeIdentifier: "com.apple.icns", kind: .image)
+
     static let pdf = Format(id: "pdf", name: "PDF", typeIdentifier: "com.adobe.pdf", kind: .document)
+    static let smallerPDF = Format(id: "pdf-smaller", name: "Smaller", typeIdentifier: "com.adobe.pdf", kind: .document,
+                                   fileExtension: "pdf", nameSuffix: " (smaller)")
+    /// Several files → one PDF. Only offered for multi-file selections.
+    static let combinedPDF = Format(id: "pdf-combined", name: "1 PDF", typeIdentifier: "com.adobe.pdf", kind: .document,
+                                    fileExtension: "pdf")
     static let docx = Format(id: "docx", name: "DOCX", typeIdentifier: "org.openxmlformats.wordprocessingml.document", kind: .document)
     static let rtf = Format(id: "rtf", name: "RTF", typeIdentifier: "public.rtf", kind: .document)
     static let odt = Format(id: "odt", name: "ODT", typeIdentifier: "org.oasis-open.opendocument.text", kind: .document)
     static let txt = Format(id: "txt", name: "TXT", typeIdentifier: "public.plain-text", kind: .document)
     static let html = Format(id: "html", name: "HTML", typeIdentifier: "public.html", kind: .document)
 
-    /// Every known format, in the order the wheel shows them (most used first).
-    static let all: [Format] = [.jpg, .png, .heic, .webp, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2,
-                                .docx, .rtf, .odt, .txt, .html]
+    static let mp4 = Format(id: "mp4", name: "MP4", typeIdentifier: "public.mpeg-4", kind: .video)
+    static let mov = Format(id: "mov", name: "MOV", typeIdentifier: "com.apple.quicktime-movie", kind: .video)
+    static let mp3 = Format(id: "mp3", name: "MP3", typeIdentifier: "public.mp3", kind: .audio)
+    static let m4a = Format(id: "m4a", name: "M4A", typeIdentifier: "com.apple.m4a-audio", kind: .audio)
+    static let wav = Format(id: "wav", name: "WAV", typeIdentifier: "com.microsoft.waveform-audio", kind: .audio)
+    static let aiff = Format(id: "aiff", name: "AIFF", typeIdentifier: "public.aiff-audio", kind: .audio)
+    static let flac = Format(id: "flac", name: "FLAC", typeIdentifier: "org.xiph.flac", kind: .audio)
+
+    /// Every known format. Each converter decides its own wheel order; this list is the catalog.
+    static let all: [Format] = [
+        .jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico, .icns,
+        .pdf, .smallerPDF, .combinedPDF, .docx, .rtf, .odt, .txt, .html,
+        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac,
+    ]
 
     static func with(id: String) -> Format? {
-        all.first { $0.id == id.lowercased() } ?? (id.lowercased() == "jpeg" ? .jpg : nil)
+        let id = id.lowercased()
+        return all.first { $0.id == id } ?? ["jpeg": .jpg, "tif": .tiff, "htm": .html, "aif": .aiff][id]
     }
 
     /// The format a file of this type already is, if Konvert knows it.

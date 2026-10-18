@@ -7,6 +7,8 @@ Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 ```bash
 Scripts/test.sh                 # Swift Testing suite
 Scripts/run.sh                  # package build/Konvert.app (ad-hoc signed) + relaunch
+Scripts/install.sh              # package + install to /Applications + relaunch (needed for open-at-login)
+Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
 Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format, pass/fail + timing
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
@@ -21,7 +23,8 @@ ships without module files here.
 - `Sources/KonvertCore`: UI-free engine. `Format` (catalog + wheel order), `Converter` protocol,
   `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming), `Tools` (helper CLIs:
   bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing),
-  `Converters/DocumentConverter` (AppKit importers, SVG), `PagedText` (TextKit 1 → paginated PDF, see the
+  `Converters/DocumentConverter` (AppKit importers, SVG), `Converters/PDFConverter` (pages → images, text,
+  smaller), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
 - `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount),
   `Wheel.swift` (non-activating panel + `WheelView` drop targets; release detected by polling mouse buttons),

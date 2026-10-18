@@ -36,12 +36,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>GitCommit</key><string>$(git rev-parse --short HEAD 2>/dev/null || echo unknown)</string>
 </dict>
 </plist>
 PLIST
 
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+[[ -f "$ROOT/Resources/AppIcon.icns" ]] && cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 # Helper tools: Vendor/Tools/* (release builds, see docs/PLAN.md) override nothing at
 # runtime in dev — Tools.path() falls back to Homebrew when a tool isn't bundled.

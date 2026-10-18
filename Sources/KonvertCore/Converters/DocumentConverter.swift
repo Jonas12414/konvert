@@ -38,12 +38,12 @@ public struct DocumentConverter: Converter {
         case .rich: [.pdf, .docx, .rtf, .odt, .txt, .html]
         case .markdown: [.pdf, .docx, .rtf, .html]
         case .plainText(let code): code ? [.pdf] : [.pdf, .docx, .rtf]
-        case .svg: [.pdf, .png, .jpg]
+        case .svg: [.png, .pdf, .jpg]
         }
         return outputs.filter { format in !(format.utType.map { type.conforms(to: $0) } ?? false) }
     }
 
-    public func convert(_ request: ConversionRequest) async throws {
+    public func convert(_ request: ConversionRequest) async throws -> URL {
         guard let type = ConversionEngine.contentType(of: request.input), let source = Self.source(for: type) else {
             throw ConversionError.unsupported(request.input.lastPathComponent)
         }
@@ -53,6 +53,7 @@ public struct DocumentConverter: Converter {
         } else {
             try Self.convertNow(request, source: source)
         }
+        return request.output
     }
 
     static func convertNow(_ request: ConversionRequest, source: Source) throws {

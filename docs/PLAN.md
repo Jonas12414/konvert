@@ -40,11 +40,11 @@ Rules:
 |---|---|---|---|---|
 | 0 | Foundation | SwiftPM, no Xcode project; engine, CLI, tests, packaging scripts | `Scripts/test.sh` green | ✅ 2026-10-18 |
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
-| 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF (TextKit 1 pagination, A4/Letter by locale or the doc's own page setup), doc ↔ doc (DOCX RTF ODT TXT HTML), SVG → PDF (vector)/PNG/JPG. Open: PDF → PNG/JPG per page, merge, split, compress, file promises | matrix green on real docs | 🟡 docs → PDF done 2026-10-18 |
-| 3 | Audio + video | AVFoundation first (MOV↔MP4, M4A, HEVC), ffmpeg for MKV/WebM/AVI/FLAC/OGG/OPUS/MP3/WAV/AVIF; video → GIF, extract audio; progress in toast, cancel | 1 GB video converts with progress | |
-| 4 | ⇧⌥ tools wheel | compress, resize, strip metadata (ImageIO/ffmpeg, no ExifTool), crop, rotate, QR read (Vision), OCR → TXT/searchable PDF (beyond Tangerine), trim, speed | each tool in CLI + wheel | |
-| 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | |
-| 6 | Ship | name, icon, onboarding, launch at login, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build, landing page on Hetzner/Caddy | first paid download | |
+| 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
+| 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast. Open: WebM/MKV/AVIF output, cancel, HDR→SDR tone mapping, per-file "has audio" check before the wheel | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
+| 4 | ⇧⌥ tools wheel | compress, resize, strip metadata (ImageIO/ffmpeg, no ExifTool), crop, rotate, QR read (Vision), OCR → TXT/searchable PDF (beyond Tangerine), trim, speed | each tool in CLI + wheel | sprint T17 |
+| 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | sprint T17 (Office only) |
+| 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 
 Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about an hour a day.
 
@@ -73,6 +73,7 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - The HTML/webarchive importer runs WebKit, so it must run on the main thread (`MainActor.run`). Everything else runs in the background.
 
 ## Benchmark numbers (M-series, real files, 2026-10-18)
+Media: iPhone MOV → MP4 83 ms (rewrap) · → GIF 2.2 s / 6 MB · MP3 → FLAC 0.8 s. 30-page PDF → JPG 1.1 s, → PNG 3.3 s.
 Docs → PDF: Word guide 69 ms (5 pages) · .doc form 93 ms · RTF CV 64 ms · Markdown handover with tables 103 ms (8 pages) ·
 HTML 385 ms · Swift source 38 ms · SVG → PDF 39 ms.
 iPhone HEIC 12 MP → JPG 0.36 s / 2.6 MB · → PDF 2.7 MB (JPEG-embedded) · → TIFF 10.4 MB (LZW) · → WebP 1.9 s / 0.8 MB.

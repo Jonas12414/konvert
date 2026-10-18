@@ -57,7 +57,7 @@ struct KonvertCLI {
             let start = Date()
             do {
                 let result = try await engine.convert(file, to: format, into: out)
-                let size = (try? result.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let size = totalSize(of: result)
                 print(String(format: "  ok   %-5@ %6.0f ms  %@", format.id, Date().timeIntervalSince(start) * 1000,
                              ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)))
             } catch {
@@ -70,6 +70,16 @@ struct KonvertCLI {
     }
 
     // MARK: helpers
+
+    /// File size, or the sum of the files inside for folder outputs (PDF pages).
+    static func totalSize(of url: URL) -> Int {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
+        guard (try? url.resourceValues(forKeys: keys))?.isDirectory == true else {
+            return (try? url.resourceValues(forKeys: keys).fileSize) ?? 0
+        }
+        let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []
+        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: keys).fileSize) ?? 0) }
+    }
 
     struct CLIError: LocalizedError {
         let errorDescription: String?
