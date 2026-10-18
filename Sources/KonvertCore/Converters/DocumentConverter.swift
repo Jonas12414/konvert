@@ -64,7 +64,9 @@ public struct DocumentConverter: Converter {
         let title = request.input.deletingPathExtension().lastPathComponent
         switch request.format {
         case .pdf:
-            try PagedText.renderPDF(text, layout: layout, title: title, to: request.output)
+            var chunked = false
+            if case .plainText = source { chunked = true }
+            try PagedText.renderPDF(text, layout: layout, title: title, chunked: chunked, to: request.output)
         case .txt:
             try text.string.write(to: request.output, atomically: false, encoding: .utf8)
         default:
