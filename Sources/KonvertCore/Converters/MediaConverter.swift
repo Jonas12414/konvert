@@ -23,6 +23,45 @@ public struct MediaConverter: Converter {
         return outputs.filter { format in !(format.utType.map { type.conforms(to: $0) } ?? false) }
     }
 
+    /// A video without an audio stream can't become MP3/M4A/WAV. Probed once per file version
+    /// (path + mtime + size) with a short timeout; if ffprobe is slow or fails, nothing is hidden.
+    public func unavailableOutputs(for url: URL) -> Set<Format> {
+        guard Self.available, let type = ConversionEngine.contentType(of: url),
+              type.conforms(to: .movie) || type.conforms(to: .video) else { return [] }
+        return Self.hasAudioStream(url) == false ? [.mp3, .m4a, .wav] : []
+    }
+
+    private static let audioCache = AudioCache()
+    private final class AudioCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: Bool] = [:]
+        func get(_ key: String) -> Bool? { lock.lock(); defer { lock.unlock() }; return values[key] }
+        func set(_ key: String, _ value: Bool) { lock.lock(); values[key] = value; lock.unlock() }
+    }
+
+    /// nil = unknown (probe missing, failed or timed out).
+    static func hasAudioStream(_ url: URL, timeout: TimeInterval = 1.5) -> Bool? {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let key = "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? 0)"
+        if let cached = audioCache.get(key) { return cached }
+        guard let ffprobe = Tools.path("ffprobe") else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ffprobe)
+        process.arguments = ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", url.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do { try process.run() } catch { return nil }
+        guard done.wait(timeout: .now() + timeout) == .success else { process.terminate(); return nil }
+        guard process.terminationStatus == 0 else { return nil }
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let result = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        audioCache.set(key, result)
+        return result
+    }
+
     public func convert(_ request: ConversionRequest) async throws -> URL {
         let probe = try await Probe.inspect(request.input)
         var arguments = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", request.input.path]
