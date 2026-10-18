@@ -68,6 +68,9 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   taller than a page. `PagedText.paginationSafe` splits boxes per paragraph, unboxes paragraphs > 1,500 chars,
   and flattens tables with an oversized cell. Markdown code boxes are one block per line. Regression test:
   `blocksTallerThanAPageStillPaginate`.
+- Large plain text/CSV: `PagedText.renderPDF(chunked: true)` lays out ~120k-character windows (one text storage each),
+  carrying the partial last page into the next window. One storage for 10 MB took > 150 s; chunked 5 s (release). Rich
+  documents stay single-storage (blocks/tables can't be cut). Page cap `maxPages` = 5000 still applies. Tests: `tenMegabyteCSVToPDFFinishesWithinBudget`, `chunkedLayoutMatchesSingleStorageLayout`.
 - Text blocks without an explicit width draw no background, so always set 100 %.
 - Fidelity = TextEdit/Preview level. Word's exact pagination (its font metrics, spacing) isn't reproduced.
 - The HTML/webarchive importer runs WebKit, so it must run on the main thread (`MainActor.run`). Everything else runs in the background.
