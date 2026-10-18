@@ -49,29 +49,18 @@ struct PageLayout {
 enum PagedText {
     static let maxPages = 5000
 
-    static func renderPDF(_ text: NSAttributedString, layout: PageLayout, title: String, to url: URL) throws {
-        let storage = NSTextStorage(attributedString: paginationSafe(printReady(text)))
-        let manager = NSLayoutManager()
-        storage.addLayoutManager(manager)
+    /// Plain text is laid out in windows of about this many characters (one text storage each), because
+    /// TextKit 1 layout cost is superlinear in the size of a single storage (a 10 MB CSV took > 60 s).
+    static let chunkCharacters = 120_000
 
+    /// `chunked`: only for text without text blocks/tables (plain text), where the string can be cut at
+    /// paragraph boundaries. Output matches the one-storage path; pages simply continue across windows.
+    static func renderPDF(_ text: NSAttributedString, layout: PageLayout, title: String, chunked: Bool = false,
+                          to url: URL) throws {
+        let prepared = paginationSafe(printReady(text))
         let content = CGSize(width: layout.paperSize.width - layout.margins.left - layout.margins.right,
                              height: layout.paperSize.height - layout.margins.top - layout.margins.bottom)
         guard content.width > 72, content.height > 72 else { throw ConversionError.encodeFailed("PDF (page too small)") }
-
-        var pages: [NSTextContainer] = []
-        while pages.count < maxPages {
-            let container = NSTextContainer(size: content)
-            container.lineFragmentPadding = 0
-            manager.addTextContainer(container)
-            pages.append(container)
-            let range = manager.glyphRange(for: container)
-            if NSMaxRange(range) >= manager.numberOfGlyphs { break }
-            if range.length == 0 { // nothing fits (e.g. an attachment taller than the page): stop
-                manager.removeTextContainer(at: pages.count - 1)
-                pages.removeLast()
-                break
-            }
-        }
 
         var mediaBox = CGRect(origin: .zero, size: layout.paperSize)
         let info = [kCGPDFContextTitle: title, kCGPDFContextCreator: "Konvert"] as CFDictionary
@@ -80,24 +69,65 @@ enum PagedText {
         defer { NSGraphicsContext.current = previous }
         let origin = CGPoint(x: layout.margins.left, y: layout.margins.top)
 
-        for container in pages.isEmpty ? [nil] : pages.map(Optional.some) {
-            pdf.beginPDFPage(nil)
-            if let container {
-                pdf.saveGState()
-                pdf.translateBy(x: 0, y: layout.paperSize.height)
-                pdf.scaleBy(x: 1, y: -1)
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: true)
-                let range = manager.glyphRange(for: container)
-                // Light appearance so any remaining system colours resolve for paper, not dark mode.
-                (NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
-                    manager.drawBackground(forGlyphRange: range, at: origin)
-                    manager.drawGlyphs(forGlyphRange: range, at: origin)
-                }
-                NSGraphicsContext.current = nil
-                pdf.restoreGState()
+        let string = prepared.string as NSString
+        var start = 0
+        var pageCount = 0
+        repeat {
+            var end = prepared.length
+            if chunked, end - start > chunkCharacters {
+                // Cut at a paragraph (line) end so no line is split across windows.
+                end = NSMaxRange(string.paragraphRange(for: NSRange(location: start + chunkCharacters, length: 0)))
             }
-            pdf.endPDFPage()
-        }
+            let isLast = end >= prepared.length
+            let storage = NSTextStorage(attributedString: prepared.attributedSubstring(from: NSRange(location: start, length: end - start)))
+            let manager = NSLayoutManager()
+            storage.addLayoutManager(manager)
+
+            var pages: [NSTextContainer] = []
+            var reachedEnd = false
+            while pageCount + pages.count < maxPages {
+                let container = NSTextContainer(size: content)
+                container.lineFragmentPadding = 0
+                manager.addTextContainer(container)
+                pages.append(container)
+                let range = manager.glyphRange(for: container)
+                if NSMaxRange(range) >= manager.numberOfGlyphs { reachedEnd = true; break }
+                if range.length == 0 { // nothing fits (e.g. an attachment taller than the page): stop
+                    manager.removeTextContainer(at: pages.count - 1)
+                    pages.removeLast()
+                    break
+                }
+            }
+
+            // A window that is not the last ends mid-page: that page is laid out again at the start of the next window.
+            var consumed = end - start
+            if !isLast, reachedEnd, pages.count > 1, let partial = pages.popLast() {
+                let range = manager.glyphRange(for: partial)
+                consumed = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil).location
+            }
+
+            for container in pages.isEmpty && pageCount == 0 ? [nil] : pages.map(Optional.some) {
+                pdf.beginPDFPage(nil)
+                if let container {
+                    pdf.saveGState()
+                    pdf.translateBy(x: 0, y: layout.paperSize.height)
+                    pdf.scaleBy(x: 1, y: -1)
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: true)
+                    let range = manager.glyphRange(for: container)
+                    // Light appearance so any remaining system colours resolve for paper, not dark mode.
+                    (NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
+                        manager.drawBackground(forGlyphRange: range, at: origin)
+                        manager.drawGlyphs(forGlyphRange: range, at: origin)
+                    }
+                    NSGraphicsContext.current = nil
+                    pdf.restoreGState()
+                }
+                pdf.endPDFPage()
+            }
+            pageCount += pages.count
+            start += consumed
+            if isLast || pageCount >= maxPages || consumed == 0 { break }
+        } while start < prepared.length
         pdf.closePDF()
     }
 
