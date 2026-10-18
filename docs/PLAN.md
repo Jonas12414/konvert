@@ -40,7 +40,7 @@ Rules:
 |---|---|---|---|---|
 | 0 | Foundation | SwiftPM, no Xcode project; engine, CLI, tests, packaging scripts | `Scripts/test.sh` green | ✅ 2026-10-18 |
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
-| 2 | PDF column | DOCX/DOC/RTF/ODT/HTML/MD/TXT → PDF (NSAttributedString + print), PDF → PNG/JPG (per page), merge, split, compress (Quartz filter), image ↔ PDF batch | matrix green on real docs | |
+| 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF (TextKit 1 pagination, A4/Letter by locale or the doc's own page setup), doc ↔ doc (DOCX RTF ODT TXT HTML), SVG → PDF (vector)/PNG/JPG. Open: PDF → PNG/JPG per page, merge, split, compress, file promises | matrix green on real docs | 🟡 docs → PDF done 2026-10-18 |
 | 3 | Audio + video | AVFoundation first (MOV↔MP4, M4A, HEVC), ffmpeg for MKV/WebM/AVI/FLAC/OGG/OPUS/MP3/WAV/AVIF; video → GIF, extract audio; progress in toast, cancel | 1 GB video converts with progress | |
 | 4 | ⇧⌥ tools wheel | compress, resize, strip metadata (ImageIO/ffmpeg, no ExifTool), crop, rotate, QR read (Vision), OCR → TXT/searchable PDF (beyond Tangerine), trim, speed | each tool in CLI + wheel | |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | |
@@ -63,6 +63,17 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 4. **Office fidelity** will never be pixel-perfect without MS Office/LibreOffice.
 5. **The 188-conversion matrix** needs a real-file fixture set (`Tests/Fixtures/real/`, gitignored).
 
+## Document rendering notes
+- TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is
+  taller than a page. `PagedText.paginationSafe` splits boxes per paragraph, unboxes paragraphs > 1,500 chars,
+  and flattens tables with an oversized cell. Markdown code boxes are one block per line. Regression test:
+  `blocksTallerThanAPageStillPaginate`.
+- Text blocks without an explicit width draw no background, so always set 100 %.
+- Fidelity = TextEdit/Preview level. Word's exact pagination (its font metrics, spacing) isn't reproduced.
+- The HTML/webarchive importer runs WebKit, so it must run on the main thread (`MainActor.run`). Everything else runs in the background.
+
 ## Benchmark numbers (M-series, real files, 2026-10-18)
+Docs → PDF: Word guide 69 ms (5 pages) · .doc form 93 ms · RTF CV 64 ms · Markdown handover with tables 103 ms (8 pages) ·
+HTML 385 ms · Swift source 38 ms · SVG → PDF 39 ms.
 iPhone HEIC 12 MP → JPG 0.36 s / 2.6 MB · → PDF 2.7 MB (JPEG-embedded) · → TIFF 10.4 MB (LZW) · → WebP 1.9 s / 0.8 MB.
 Animated WhatsApp WebP sticker → animated GIF 1.0 s.

@@ -20,7 +20,9 @@ ships without module files here.
 ## Layout
 - `Sources/KonvertCore`: UI-free engine. `Format` (catalog + wheel order), `Converter` protocol,
   `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming), `Tools` (helper CLIs:
-  bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing).
+  bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing),
+  `Converters/DocumentConverter` (AppKit importers, SVG), `PagedText` (TextKit 1 → paginated PDF, see the
+  pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
 - `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount),
   `Wheel.swift` (non-activating panel + `WheelView` drop targets; release detected by polling mouse buttons),
   `AppModel` (runs conversions, 4 in parallel), `Toast`, `Settings` (`Prefs` keys).

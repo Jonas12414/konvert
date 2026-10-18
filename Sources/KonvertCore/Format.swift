@@ -39,9 +39,15 @@ public extension Format {
     static let ico = Format(id: "ico", name: "ICO", typeIdentifier: "com.microsoft.ico", kind: .image)
     static let icns = Format(id: "icns", name: "ICNS", typeIdentifier: "com.apple.icns", kind: .image)
     static let pdf = Format(id: "pdf", name: "PDF", typeIdentifier: "com.adobe.pdf", kind: .document)
+    static let docx = Format(id: "docx", name: "DOCX", typeIdentifier: "org.openxmlformats.wordprocessingml.document", kind: .document)
+    static let rtf = Format(id: "rtf", name: "RTF", typeIdentifier: "public.rtf", kind: .document)
+    static let odt = Format(id: "odt", name: "ODT", typeIdentifier: "org.oasis-open.opendocument.text", kind: .document)
+    static let txt = Format(id: "txt", name: "TXT", typeIdentifier: "public.plain-text", kind: .document)
+    static let html = Format(id: "html", name: "HTML", typeIdentifier: "public.html", kind: .document)
 
     /// Every known format, in the order the wheel shows them (most used first).
-    static let all: [Format] = [.jpg, .png, .heic, .webp, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2]
+    static let all: [Format] = [.jpg, .png, .heic, .webp, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2,
+                                .docx, .rtf, .odt, .txt, .html]
 
     static func with(id: String) -> Format? {
         all.first { $0.id == id.lowercased() } ?? (id.lowercased() == "jpeg" ? .jpg : nil)

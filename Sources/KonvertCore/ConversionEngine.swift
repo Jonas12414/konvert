@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 public final class ConversionEngine: Sendable {
-    public static let shared = ConversionEngine(converters: [ImageConverter()])
+    public static let shared = ConversionEngine(converters: [ImageConverter(), DocumentConverter()])
 
     private let converters: [any Converter]
 

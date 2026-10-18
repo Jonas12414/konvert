@@ -38,6 +38,7 @@ struct KonvertCLI {
         }
         let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
         let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
+        if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
         for file in try existingFiles(rest) {
             let result = try await engine.convert(file, to: target, options: .init(quality: quality), into: out)
             print(result.path)
