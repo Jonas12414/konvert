@@ -1,0 +1,155 @@
+import Foundation
+import os
+
+/// Where promised files come from: `NSFilePromiseReceiver`s in the app, fakes in tests,
+/// copies of real files in `konvert-cli promised`.
+public protocol FilePromiseSource {
+    /// Files the drag promised. Failed or cancelled files still count: they are delivered as errors.
+    var promisedCount: Int { get }
+    /// Asks the source to write its files into `folder`. Called once, while the drop is performed.
+    /// `deliver` is called once per file, on any thread, with the written file or the error.
+    func receive(into folder: URL, deliver: @escaping @Sendable (Result<URL, any Error>) -> Void)
+}
+
+/// One drop of promised files (Photos, Mail, Safari). The files are received into a private temp folder,
+/// converted into a destination folder (~/Downloads: there is no "next to the original"), and the temp
+/// copies are deleted afterwards, whatever happened.
+public final class PromisedDrop: Sendable {
+    /// Photos may first download an original from iCloud, so be patient.
+    public static let defaultTimeout: Duration = .seconds(180)
+
+    public static var downloadsFolder: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    /// Private folder the source writes into. Gone after `run` (or `discard`).
+    public let folder: URL
+    public let promisedCount: Int
+    private let state: OSAllocatedUnfairLock<Deliveries>
+
+    private struct Deliveries: Sendable {
+        let expected: Int
+        var files: [URL] = []
+        var errors: [String] = []
+        var timedOut = false
+        var closed = false
+        var waiter: CheckedContinuation<Void, Never>?
+
+        var isComplete: Bool { files.count + errors.count >= expected }
+
+        mutating func takeWaiter() -> CheckedContinuation<Void, Never>? {
+            defer { waiter = nil }
+            return waiter
+        }
+    }
+
+    /// Creates the private folder and asks `source` to fill it. Call this while the drop is performed:
+    /// the source app only hands its files over during the drop.
+    public init(source: some FilePromiseSource, scratchRoot: URL = FileManager.default.temporaryDirectory) throws {
+        let folder = scratchRoot.appendingPathComponent("Konvert-promised-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let expected = max(1, source.promisedCount)
+        let state = OSAllocatedUnfairLock(initialState: Deliveries(expected: expected))
+        self.folder = folder
+        self.promisedCount = expected
+        self.state = state
+        source.receive(into: folder) { result in
+            state.withLock { deliveries -> CheckedContinuation<Void, Never>? in
+                guard !deliveries.closed else { return nil }
+                switch result {
+                case .success(let url): deliveries.files.append(url)
+                case .failure(let error): deliveries.errors.append(error.localizedDescription)
+                }
+                return deliveries.isComplete ? deliveries.takeWaiter() : nil
+            }?.resume()
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Waits for the promised files, converts them into `destination`, then deletes the temp folder.
+    /// A file that already is `format` (Photos often hands over a JPG) is moved, not re-encoded.
+    /// Never overwrites: taken names get Finder-style " 2" suffixes.
+    /// - Parameter onReceived: called with the number of files once they arrived, before converting.
+    public func run(
+        to format: Format,
+        into destination: URL,
+        engine: ConversionEngine = .shared,
+        options: ConversionOptions = .init(),
+        maxParallel: Int = 4,
+        timeout: Duration = PromisedDrop.defaultTimeout,
+        onReceived: (@Sendable (Int) async -> Void)? = nil
+    ) async -> BatchResult {
+        defer { discard() }
+        let received = await collect(timeout: timeout)
+        var result = BatchResult(errors: received.errors)
+        guard !received.files.isEmpty else { return result }
+        await onReceived?(received.files.count)
+
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        } catch {
+            result.errors.append(error.localizedDescription)
+            return result
+        }
+        var pending: [URL] = []
+        for file in received.files {
+            guard format != .combinedPDF, engine.isAlready(file, format) else {
+                pending.append(file)
+                continue
+            }
+            do {
+                result.outputs.append(try OutputNaming.place(file, in: destination,
+                                                             baseName: file.deletingPathExtension().lastPathComponent,
+                                                             fileExtension: file.pathExtension))
+            } catch {
+                result.errors.append(error.localizedDescription)
+            }
+        }
+        result.append(await engine.convertAll(pending, to: format, options: options, into: destination,
+                                              maxParallel: maxParallel))
+        return result
+    }
+
+    /// Stops listening for deliveries and deletes the temp folder with everything in it.
+    public func discard() {
+        state.withLock { $0.closed = true }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Waits until every promised file arrived or `timeout` passed, then stops listening.
+    func collect(timeout: Duration) async -> (files: [URL], errors: [String]) {
+        let state = state
+        let timer = Task {
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            state.withLock { deliveries -> CheckedContinuation<Void, Never>? in
+                deliveries.timedOut = true
+                return deliveries.takeWaiter()
+            }?.resume()
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let ready = state.withLock { deliveries -> Bool in
+                if deliveries.isComplete || deliveries.timedOut { return true }
+                deliveries.waiter = continuation
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+        timer.cancel()
+        return state.withLock { deliveries in
+            deliveries.closed = true
+            var errors = deliveries.errors
+            let missing = deliveries.expected - deliveries.files.count - deliveries.errors.count
+            if missing > 0 {
+                errors.append(deliveries.expected == 1 ? "The dragged file didn't arrive in time"
+                    : "\(missing) of \(deliveries.expected) dragged files didn't arrive in time")
+            }
+            return (deliveries.files, errors)
+        }
+    }
+}

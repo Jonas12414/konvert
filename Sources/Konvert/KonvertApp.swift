@@ -36,7 +36,7 @@ struct MenuContent: View {
         if !model.recent.isEmpty {
             Section("Recent") {
                 ForEach(model.recent.prefix(8)) { item in
-                    Button(item.output.lastPathComponent) {
+                    Button(item.title) {
                         NSWorkspace.shared.activateFileViewerSelecting([item.output])
                     }
                 }

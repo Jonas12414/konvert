@@ -58,7 +58,13 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 
 ## Known gaps / risks
 1. **The gesture is unproven.** Global mouse monitors plus the drag pasteboard should see Finder drags (Dropover-style). Needs Jonas's test.
-2. **File promises.** Photos.app and Mail drag file *promises*, not URLs, so no wheel for those yet. Fix with `NSFilePromiseReceiver` in Phase 2.
+2. **File promises** (T17b). Photos, Mail and Safari drag file *promises*, not URLs. `DragMonitor` reads the promised
+   types off the drag pasteboard (`FilePromise`: UTI, legacy extension / HFS code / MIME, else the suggested file name),
+   the wheel is built from those types and also offers the own format ("JPG" saves a JPEG photo as-is). At the drop,
+   `PromisedDrop` receives the files into a private temp folder (0700), converts them into **~/Downloads** (no "next to
+   the original"), never overwrites, and deletes the temp copies. Gesture untested until Jonas tries Photos/Mail; a Live
+   Photo may promise HEIC + MOV, which leaves no common format and no wheel. Legacy sources that list one type for
+   several files only deliver the first one.
 3. **Animated GIF → WebP** keeps the first frame only (cwebp). gif2webp comes in Phase 3.
 4. **Office fidelity** will never be pixel-perfect without MS Office/LibreOffice.
 5. **The 188-conversion matrix** needs a real-file fixture set (`Tests/Fixtures/real/`, gitignored).
