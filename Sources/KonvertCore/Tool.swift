@@ -27,11 +27,21 @@ public protocol Tool: Sendable {
     var name: String { get }
     /// Appended to the result's base name: `photo (compressed).jpg`.
     var nameSuffix: String { get }
-    /// Whether this tool is offered for the file. Must be fast (wheel latency): type and header checks only.
+    /// Whether this tool is offered for a file of this kind. Type only, so it also works for promised files
+    /// (Photos, Mail) that don't exist on disk yet.
+    func applies(to input: ToolInput) -> Bool
+    /// Whether this tool is offered for this file. Must be fast (wheel latency): type and header checks only.
+    /// Defaults to `applies(to: ToolInput.of(url))`.
     func applies(to url: URL) -> Bool
     /// Writes the result into `request.workDirectory` and returns it, or returns text.
     /// Throws `ConversionError.nothingToGain` when the result would be pointless (no smaller, already that size).
     func run(_ request: ToolRequest) async throws -> ToolOutcome
+}
+
+public extension Tool {
+    func applies(to url: URL) -> Bool {
+        ToolInput.of(url).map(applies(to:)) ?? false
+    }
 }
 
 public final class ToolRegistry: Sendable {
@@ -59,6 +69,13 @@ public final class ToolRegistry: Sendable {
     public func tools(for urls: [URL]) -> [any Tool] {
         guard !urls.isEmpty else { return [] }
         return tools.filter { tool in urls.allSatisfy(tool.applies(to:)) }
+    }
+
+    /// Tools for promised files (Photos, Mail, Safari), known only by type until they're dropped.
+    public func tools(forTypes types: [UTType]) -> [any Tool] {
+        let inputs = types.map(ToolInput.of(type:))
+        guard !inputs.isEmpty, !inputs.contains(nil) else { return [] }
+        return tools.filter { tool in inputs.allSatisfy { tool.applies(to: $0!) } }
     }
 
     /// Runs `tool` on `input` and places a file result next to it (or in `directory`) as
@@ -111,7 +128,7 @@ public final class ToolRegistry: Sendable {
 }
 
 /// What a tool sees of a file: decided by type, without opening it.
-enum ToolInput: Equatable {
+public enum ToolInput: Equatable, Sendable {
     /// Any image ImageIO reads; the format is nil when it isn't one Konvert writes (RAW, HEIF, ...).
     case image(Format?)
     case pdf
@@ -122,10 +139,20 @@ enum ToolInput: Equatable {
     static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
     static let audioExtensions: Set<String> = ["mp3", "m4a", "wav", "aiff", "aif", "flac"]
 
-    static func of(_ url: URL) -> ToolInput? {
+    /// By the file's type and extension (the output keeps the extension, which picks ffmpeg's muxer).
+    public static func of(_ url: URL) -> ToolInput? {
         guard let type = ConversionEngine.contentType(of: url) else { return nil }
+        return of(type, fileExtension: url.pathExtension)
+    }
+
+    /// For a promised file: the type's usual extension stands in for the file's.
+    public static func of(type: UTType) -> ToolInput? {
+        of(type, fileExtension: type.preferredFilenameExtension ?? "")
+    }
+
+    static func of(_ type: UTType, fileExtension: String) -> ToolInput? {
         if type.conforms(to: .pdf) { return .pdf }
-        let ext = url.pathExtension.lowercased()
+        let ext = fileExtension.lowercased()
         if type.conforms(to: .movie) || type.conforms(to: .video) {
             return videoExtensions.contains(ext) && MediaConverter.available ? .video : nil
         }
@@ -139,7 +166,7 @@ enum ToolInput: Equatable {
     }
 
     /// The image format, when the file is an image Konvert can write back in its own format.
-    var editableImage: Format? {
+    public var editableImage: Format? {
         guard case .image(let format?) = self, ImageOps.editable.contains(format) else { return nil }
         return format
     }

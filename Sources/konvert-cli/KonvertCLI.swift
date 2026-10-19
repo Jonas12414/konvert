@@ -12,9 +12,9 @@ import PDFKit
 ///                                               prints the result path, or the text (read-qr)
 ///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
 ///                                               every offered format and tool, each in a child process
-///   konvert-cli promised <file>... [--to <format>] [--out <dir>]
-///                                               simulate a file-promise drag (Photos, Mail): the wheel for the
-///                                               files' types; with --to, the drop into --out (default ~/Downloads)
+///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
+///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
+///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -205,15 +205,29 @@ struct KonvertCLI {
             }
             return format
         }
+        let tool = try take("--tool", from: &rest).map { id in
+            guard let tool = registry.tool(id: id) else {
+                throw CLIError("unknown tool \(id) (one of: \(registry.tools.map(\.id).joined(separator: ", ")))")
+            }
+            return tool
+        }
         let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? PromisedDrop.downloadsFolder
         let files = try existingFiles(rest)
         let types = FilePromise.contentTypes(forPromised: files.map { ConversionEngine.contentType(of: $0)?.identifier ?? "" })
         let formats = engine.formats(forTypes: types)
+        let tools = registry.tools(forTypes: types)
         print("wheel: " + (formats.isEmpty ? "(no conversions)" : formats.map(\.id).joined(separator: " ")))
-        guard let target else { return }
+        print("tools: " + (tools.isEmpty ? "(no tools)" : tools.map(\.id).joined(separator: " ")))
+        guard target != nil || tool != nil else { return }
         let drop = try PromisedDrop(source: CopiedFiles(files: files))
-        let result = await drop.run(to: target, into: out, engine: engine)
+        let result = if let tool {
+            await drop.run(tool, registry: registry, into: out)
+        } else {
+            await drop.run(to: target!, into: out, engine: engine)
+        }
         result.outputs.forEach { print($0.path) }
+        result.texts.forEach { print($0) }
+        result.skipped.forEach { print("skipped: \($0)") }
         print("temp folder removed: \(!FileManager.default.fileExists(atPath: drop.folder.path))")
         if !result.errors.isEmpty { throw CLIError(result.errors.joined(separator: "; ")) }
     }
@@ -292,7 +306,7 @@ struct KonvertCLI {
                konvert-cli tools <file>...
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
-               konvert-cli promised <file>... [--to <format>] [--out <dir>]
+               konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
         """)
         exit(2)
     }

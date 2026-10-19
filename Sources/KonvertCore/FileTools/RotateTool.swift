@@ -15,11 +15,10 @@ public struct RotateTool: Tool {
 
     public init() {}
 
-    public func applies(to url: URL) -> Bool {
-        switch ToolInput.of(url) {
+    public func applies(to input: ToolInput) -> Bool {
+        switch input {
         case .pdf, .video: true
-        case let input?: input.editableImage != nil
-        case nil: false
+        default: input.editableImage != nil
         }
     }
 

@@ -43,18 +43,18 @@ public struct ResizeTool: Tool {
         }
     }
 
-    public func applies(to url: URL) -> Bool {
-        let input = ToolInput.of(url)
+    public func applies(to input: ToolInput) -> Bool {
         switch mode {
-        case .videoHeight:
-            return input == .video
-        case .half:
-            return input?.editableImage != nil
-        case .maxSide(let side):
-            guard input?.editableImage != nil else { return false }
-            // Hide "2048 px" for a 1500 px image; unknown size: offer it and let run() decide.
-            return ImageOps.pixelSize(url).map { max($0.width, $0.height) > side } ?? true
+        case .videoHeight: input == .video
+        case .half, .maxSide: input.editableImage != nil
         }
+    }
+
+    public func applies(to url: URL) -> Bool {
+        guard let input = ToolInput.of(url), applies(to: input) else { return false }
+        // Hide "2048 px" for a 1500 px image; unknown size: offer it and let run() decide.
+        guard case .maxSide(let side) = mode else { return true }
+        return ImageOps.pixelSize(url).map { max($0.width, $0.height) > side } ?? true
     }
 
     public func run(_ request: ToolRequest) async throws -> ToolOutcome {

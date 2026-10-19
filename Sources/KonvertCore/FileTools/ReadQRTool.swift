@@ -15,8 +15,8 @@ public struct ReadQRTool: Tool {
 
     public init() {}
 
-    public func applies(to url: URL) -> Bool {
-        switch ToolInput.of(url) {
+    public func applies(to input: ToolInput) -> Bool {
+        switch input {
         case .image, .pdf: true
         default: false
         }

@@ -18,8 +18,8 @@ public struct StripMetadataTool: Tool {
 
     public init() {}
 
-    public func applies(to url: URL) -> Bool {
-        switch ToolInput.of(url) {
+    public func applies(to input: ToolInput) -> Bool {
+        switch input {
         case .image(let format?): Self.imageFormats.contains(format) && ImageOps.editable.contains(format)
         case .pdf, .video, .audio: true
         default: false
