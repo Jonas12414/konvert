@@ -7,6 +7,10 @@ import Testing
 import UniformTypeIdentifiers
 @testable import KonvertCore
 
+// All three suites are `.serialized`: ImageIO, Vision, PDFKit and ffmpeg work is CPU-bound, much of it synchronous
+// on the cooperative pool. Run in parallel it saturates every core, and GCD then holds back the 50 ms deliveries that
+// `PromisedDropTests.partialDeliveryConvertsWhatArrived` gives 300 ms (it failed in 2 of 3 full runs otherwise).
+
 /// Synthetic inputs for the ⇧⌥ tools.
 enum ToolFixture {
     /// A noisy photo (incompressible, like a real one) with camera, date and GPS metadata.
@@ -141,7 +145,7 @@ enum ToolFixture {
     }()
 }
 
-@Suite struct ToolRegistryTests {
+@Suite(.serialized) struct ToolRegistryTests {
     let registry = ToolRegistry.shared
 
     func ids(_ urls: [URL]) -> [String] { registry.tools(for: urls).map(\.id) }
@@ -263,7 +267,7 @@ enum ToolFixture {
     }
 }
 
-@Suite struct ImageToolTests {
+@Suite(.serialized) struct ImageToolTests {
     let registry = ToolRegistry.shared
 
     func file(_ outcome: ToolOutcome) throws -> URL {
@@ -357,9 +361,12 @@ enum ToolFixture {
 
         let small = try Fixture.image(.jpg, name: "small", in: dir)
         #expect(!ResizeTool(.maxSide(1080)).applies(to: small))
-        await #expect(throws: ConversionError.self) {
-            _ = try await ResizeTool(.maxSide(1080)).run(ToolRequest(input: small, output: dir.appendingPathComponent("x.jpg"),
-                                                                     workDirectory: dir, options: .init()))
+        // Not offered for it, but a promised file can't be measured before the drop: a skip, not an error.
+        do {
+            _ = try await registry.run(ResizeTool(.maxSide(1080)), on: small)
+            Issue.record("expected nothingToGain")
+        } catch ConversionError.nothingToGain(let message) {
+            #expect(message == "small.jpg is already 1080 px or smaller")
         }
     }
 
@@ -465,7 +472,6 @@ enum ToolFixture {
     }
 }
 
-/// Serialized: parallel ffmpeg encodes saturate every core and starve the timing tests of other suites.
 @Suite(.enabled(if: MediaConverter.available, "needs ffmpeg + ffprobe"), .serialized)
 struct MediaToolTests {
     let registry = ToolRegistry.shared

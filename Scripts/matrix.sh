@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Real-file matrix: picks up to N real samples per type from Spotlight (read-only, nothing is copied
-# into the repo), runs `konvert-cli matrix` on each into a temp dir, writes a report with anonymised
-# names (type + index + size only). Skips ~/Library, the private space, Arvana, Trash, dev folders.
+# into the repo), runs `konvert-cli matrix` on each into a temp dir (every format, then every ⇧⌥ tool as
+# `tool:<id>` rows), writes a report with anonymised names (type + index + size only). A tool with
+# nothing to gain (already small, no QR code) is a "skip", not a failure.
+# Skips ~/Library, the private space, Arvana, Trash, dev folders.
 #   Scripts/matrix.sh [--per-type 3] [--timeout 60] [--max-mb 150] [--report <file>] [--types "png pdf ..."]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -63,14 +65,17 @@ out = [f"# T17 real-file matrix ({datetime.date.today()})", "",
        "Paths anonymised: type, sample index, size. Each conversion ran in its own child process.", ""]
 files = {(r["ext"], r["idx"]) for r in rows}
 oks = sum(1 for r in rows if r["ok"])
-out += [f"**{len(by)} input types, {len(files)} sample files, {len(rows)} conversions: {oks} ok, {len(rows)-oks} failed.**", "",
+skips = sum(1 for r in rows if not r["ok"] and r.get("skipped"))
+out += [f"**{len(by)} input types, {len(files)} sample files, {len(rows)} conversions and tool runs: {oks} ok, "
+        f"{skips} skipped (nothing to gain), {len(rows)-oks-skips} failed.**", "",
         "| type | sample | in size | format | result | ms | out size / error |", "|---|---|---|---|---|---|---|"]
 for ext, rs in by.items():
     for r in rs:
-        res = "ok" if r["ok"] else "FAIL"
-        det = mb(r["bytes"]) if r["ok"] else r.get("error", "").replace("|", "/")
+        res = "ok" if r["ok"] else "skip" if r.get("skipped") else "FAIL"
+        det = (f"{r['bytes']} chars" if r["format"] == "tool:read-qr" else mb(r["bytes"])) if r["ok"] \
+            else r.get("error", "").replace("|", "/")
         out.append(f"| {ext} | #{r['idx']} | {mb(r['size'])} | {r['format']} | {res} | {r['ms']} | {det} |")
-fails = [r for r in rows if not r["ok"]]
+fails = [r for r in rows if not r["ok"] and not r.get("skipped")]
 out += ["", "## Failures", ""]
 if not fails: out.append("None.")
 groups = collections.OrderedDict()

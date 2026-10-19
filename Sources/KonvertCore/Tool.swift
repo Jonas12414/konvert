@@ -82,7 +82,9 @@ public final class ToolRegistry: Sendable {
     /// `<name><nameSuffix>.<ext>`, never overwriting anything.
     public func run(_ tool: any Tool, on input: URL, options: ConversionOptions = .init(),
                     into directory: URL? = nil) async throws -> ToolOutcome {
-        guard tool.applies(to: input) else {
+        // By type only: size checks (a 2048 px tool on a smaller photo, which a promised file can't be checked for
+        // in advance) are the tool's to report as "nothing to gain".
+        guard ToolInput.of(input).map(tool.applies(to:)) ?? false else {
             throw ConversionError.unsupported("\(input.lastPathComponent) with \(tool.name)")
         }
         let work = try ConversionEngine.makeWorkDirectory()
