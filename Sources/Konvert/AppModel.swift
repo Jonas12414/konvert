@@ -178,7 +178,7 @@ final class AppModel {
                                         maxParallel: Self.maxParallel) { [weak self] received in
                 await self?.showWorking(Self.workingLabel(received, tool))
             }
-            self?.finish(result, label: tool.name, place: "Downloads")
+            self?.finish(result, label: tool.name, toolID: tool.id, place: "Downloads")
         }
     }
 
@@ -217,7 +217,7 @@ final class AppModel {
         let registry = registry
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
-            self?.finish(result, label: tool.name)
+            self?.finish(result, label: tool.name, toolID: tool.id)
         }
     }
 
@@ -243,8 +243,9 @@ final class AppModel {
 
     /// - Parameters:
     ///   - label: the format or tool, for "3 files → JPG".
+    ///   - toolID: the tool, when its text results go to the clipboard (Read QR, Copy text).
     ///   - place: where the outputs went when it isn't next to the originals ("Downloads").
-    private func finish(_ result: BatchResult, label: String, place: String? = nil) {
+    private func finish(_ result: BatchResult, label: String, toolID: String = "", place: String? = nil) {
         let (outputs, errors) = (result.outputs, result.errors)
         for error in errors { Log.convert.error("\(error, privacy: .public)") }
         for skip in result.skipped { Log.convert.notice("skipped: \(skip, privacy: .public)") }
@@ -253,10 +254,10 @@ final class AppModel {
         recent = Array(recent.prefix(20))
         let reveal: (() -> Void)? = outputs.isEmpty ? nil : { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
 
-        // Read QR: the text goes to the clipboard.
+        // Read QR, Copy text: the text goes to the clipboard.
         if !result.texts.isEmpty {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(result.texts.joined(separator: "\n"), forType: .string)
+            NSPasteboard.general.setString(CopiedText.clipboard(result.texts, toolID: toolID), forType: .string)
         }
         let succeeded = outputs.count + result.texts.count
         if result.cancelled > 0 {
@@ -275,10 +276,7 @@ final class AppModel {
             return
         }
         if !result.texts.isEmpty {
-            let first = result.texts[0].replacingOccurrences(of: "\n", with: " ")
-            let preview = first.count > 60 ? first.prefix(57) + "…" : first
-            toast.show(result.texts.count == 1 && !result.texts[0].contains("\n") ? "Copied: \(preview)"
-                       : "Copied \(result.texts.joined(separator: "\n").split(separator: "\n").count) codes", style: .done)
+            toast.show(CopiedText.toast(result.texts, toolID: toolID), style: .done)
             if Prefs.playSound { NSSound(named: "Pop")?.play() }
             return
         }

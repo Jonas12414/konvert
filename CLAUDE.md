@@ -1,7 +1,7 @@
 # Konvert
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files → format wheel → drop.
-Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR).
+Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR, OCR: copy text / text / searchable PDF).
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
 ## Build / run / test (no Xcode, SwiftPM only)
@@ -17,6 +17,7 @@ $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file>
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
+KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
 ```
 Always use `Scripts/swift.sh`, never bare `swift`. This Mac's CLT 26.2 install contains stale 2023/24 files
 (`module.modulemap`, `*.private.swiftinterface`) that break builds. The wrapper runs an APFS clone of the CLT
@@ -42,9 +43,15 @@ ships without module files here.
   → `BatchResult.skipped`, not an error). `CompressTool`, `ResizeTool` (50 %, 2048/1080 px, 1080p/720p), `RotateTool`,
   `StripMetadataTool`, `ReadQRTool` (Vision; text → clipboard in the app); recipes in `ImageOps` (ImageIO) and
   `MediaOps` (ffmpeg, VideoToolbox; HEVC stays HEVC incl. 10-bit HLG).
+  OCR (T17j, Vision on-device): `OCRTools` (`CopyTextTool` → clipboard, `OCRTextTool` → `<name>.txt`, `SearchablePDFTool` →
+  `<name> (OCR).pdf`; `CopiedText` = clipboard text + toast), `OCR` (`VNRecognizeTextRequest` .accurate, de-DE/en-US +
+  auto-detect + language correction; PDF pages at 300 dpi grey on up to 4 cores, pages with a text layer read instead),
+  `ReadingOrder` (lines → blocks → XY cut, column-aware), `SearchablePDF` (invisible text, render mode 3, on the line boxes;
+  recognized pages redrawn, others kept). See docs/PLAN.md "OCR notes".
 - `ChildConversion.swift`: document/PDF conversions (AppKit/TextKit/PDFKit can hang or crash) run in the bundled
-  `Contents/MacOS/konvert-cli` child via `Tools.run/capture(timeout:)`, 60 s, killed on timeout; toast
-  "Couldn't convert X (took too long)". Images and media stay in-process. `convert|combine --json` is the child protocol.
+  `Contents/MacOS/konvert-cli` child via `Tools.run(timeout:)`, 60 s without output, killed on timeout; toast
+  "Couldn't convert X (took too long)". Images and media stay in-process. `convert|combine|tool --json` is the child
+  protocol: one result line, before it `{"progress":0.3}` lines (OCR, per page) that reach the toast and restart the clock.
 - `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount; the
   Settings gesture keys, ⌥ held at drag start = tools), `Wheel.swift` (non-activating panel + `WheelView`, which draws
   `WheelLayout` and is the drop target; release detected by polling mouse buttons, the same poll switches formats →

@@ -22,18 +22,22 @@ public enum Tools {
     /// pipe buffer and deadlock. `onStdoutLine` receives stdout line by line (ffmpeg -progress).
     /// With `timeout`, a tool still running after that many seconds is killed (SIGTERM, then SIGKILL
     /// after 2 s) and `ConversionError.timedOut` is thrown. A tool that dies from a signal throws
-    /// `ConversionError.crashed`.
+    /// `ConversionError.crashed`. With `timeoutRestartsOnOutput` (and `onStdoutLine`), the timeout counts from the
+    /// last stdout output instead: a child that reports progress per page may take as long as it keeps going.
     public static func run(_ name: String, _ arguments: [String], timeout: TimeInterval? = nil,
+                           timeoutRestartsOnOutput: Bool = false,
                            environment: [String: String]? = nil,
                            onStdoutLine: (@Sendable (Substring) -> Void)? = nil) async throws {
-        _ = try await execute(name, arguments, captureStdout: false, timeout: timeout, environment: environment,
+        _ = try await execute(name, arguments, captureStdout: false, timeout: timeout,
+                              timeoutRestartsOnOutput: timeoutRestartsOnOutput, environment: environment,
                               onStdoutLine: onStdoutLine)
     }
 
     /// Runs a tool and returns its stdout. Same timeout behaviour as `run`.
     public static func capture(_ name: String, _ arguments: [String], timeout: TimeInterval? = nil,
                                environment: [String: String]? = nil) async throws -> String {
-        try await execute(name, arguments, captureStdout: true, timeout: timeout, environment: environment, onStdoutLine: nil)
+        try await execute(name, arguments, captureStdout: true, timeout: timeout, timeoutRestartsOnOutput: false,
+                          environment: environment, onStdoutLine: nil)
     }
 
     /// Kills every process whose arguments contain `pattern` (SIGKILL), e.g. a soffice.bin left behind by a killed
@@ -54,9 +58,16 @@ public enum Tools {
         private var process: Process?
         private var cancelled = false
         private var timedOut = false
+        private var lastOutput: Date?
 
         var isCancelled: Bool { lock.withLock { cancelled } }
         var hasTimedOut: Bool { lock.withLock { timedOut } }
+        /// Seconds since stdout last delivered data; nil before the first output.
+        var secondsSinceOutput: TimeInterval? { lock.withLock { lastOutput.map { Date().timeIntervalSince($0) } } }
+
+        func sawOutput() {
+            lock.withLock { lastOutput = Date() }
+        }
 
         /// Remembers the process before it's launched; false when the task was cancelled already.
         func attach(_ process: Process) -> Bool {
@@ -94,7 +105,7 @@ public enum Tools {
     }
 
     private static func execute(_ name: String, _ arguments: [String], captureStdout: Bool,
-                                timeout: TimeInterval?, environment: [String: String]?,
+                                timeout: TimeInterval?, timeoutRestartsOnOutput: Bool, environment: [String: String]?,
                                 onStdoutLine: (@Sendable (Substring) -> Void)?) async throws -> String {
         try Task.checkCancellation()
         guard let executable = path(name) else { throw ConversionError.toolMissing(name) }
@@ -131,8 +142,10 @@ public enum Tools {
                         let data = handle.availableData
                         if data.isEmpty {
                             handle.readabilityHandler = nil
+                            lines.finish()
                             stdoutDone.signal()
                         } else {
+                            state.sawOutput()
                             lines.feed(data)
                         }
                     }
@@ -168,9 +181,19 @@ public enum Tools {
                     // Cancelled between `attach` and `run`: `cancel()` found nothing running to stop.
                     if state.isCancelled { RunState.stop(process) }
                     if let timeout {
-                        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                            if process.isRunning { state.timeOut() }
+                        // With `timeoutRestartsOnOutput`, output (a child's progress line) restarts the clock.
+                        @Sendable func check(after delay: TimeInterval) {
+                            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                                guard process.isRunning else { return }
+                                let quiet = state.secondsSinceOutput
+                                if timeoutRestartsOnOutput, let quiet, quiet < timeout {
+                                    check(after: timeout - quiet)
+                                } else {
+                                    state.timeOut()
+                                }
+                            }
                         }
+                        check(after: timeout)
                     }
                 } catch {
                     pipe?.fileHandleForReading.readabilityHandler = nil
@@ -186,11 +209,12 @@ public enum Tools {
     }
 }
 
-/// Reassembles pipe chunks into lines. Called from the pipe's reader thread only.
+/// Reassembles pipe chunks into lines. Called from the pipe's reader thread only. Buffers bytes, not text, so a
+/// UTF-8 character split across two chunks (an umlaut in a long OCR result line) stays whole.
 private final class LineSplitter: @unchecked Sendable {
     private let onLine: @Sendable (Substring) -> Void
     private let lock = NSLock()
-    private var pending = ""
+    private var pending = Data()
 
     init(_ onLine: @escaping @Sendable (Substring) -> Void) {
         self.onLine = onLine
@@ -198,14 +222,24 @@ private final class LineSplitter: @unchecked Sendable {
 
     func feed(_ data: Data) {
         guard !data.isEmpty else { return }
-        lock.lock()
-        pending += String(decoding: data, as: UTF8.self)
-        var lines: [Substring] = []
-        while let newline = pending.firstIndex(of: "\n") {
-            lines.append(pending[..<newline])
-            pending = String(pending[pending.index(after: newline)...])
+        let lines = lock.withLock { () -> [Substring] in
+            pending.append(data)
+            var lines: [Substring] = []
+            while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                lines.append(Substring(String(decoding: pending[pending.startIndex..<newline], as: UTF8.self)))
+                pending.removeSubrange(pending.startIndex...newline)
+            }
+            return lines
         }
-        lock.unlock()
         lines.forEach(onLine)
+    }
+
+    /// End of stdout: a last line without a newline still counts.
+    func finish() {
+        let rest = lock.withLock { () -> Data in
+            defer { pending = Data() }
+            return pending
+        }
+        if !rest.isEmpty { onLine(Substring(String(decoding: rest, as: UTF8.self))) }
     }
 }

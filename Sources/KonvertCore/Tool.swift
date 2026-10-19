@@ -17,7 +17,8 @@ public struct ToolRequest: Sendable {
     public let options: ConversionOptions
 }
 
-/// One operation on a file that keeps its kind: compress, resize, strip metadata, rotate, read a QR code.
+/// One operation on a file: compress, resize, strip metadata, rotate (the file keeps its kind), read a QR code,
+/// recognize text (OCR: text, a searchable PDF).
 /// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
 /// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
 public protocol Tool: Sendable {
@@ -53,6 +54,7 @@ public final class ToolRegistry: Sendable {
         RotateTool(),
         StripMetadataTool(),
         ReadQRTool(),
+        CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
     ])
 
     public let tools: [any Tool]
@@ -121,7 +123,8 @@ public final class ToolRegistry: Sendable {
     }
 
     /// Like `run`, but PDFs (PDFKit can hang or crash on hostile files) go through a `konvert-cli tool ... --json`
-    /// child that is killed after `timeout`, exactly like `ConversionEngine.convertIsolated`.
+    /// child that is killed after `timeout` without progress, like `ConversionEngine.convertIsolated`. The child's
+    /// per-page progress (OCR) reaches `options.progress`.
     public func runIsolated(
         _ tool: any Tool,
         on input: URL,
@@ -137,7 +140,8 @@ public final class ToolRegistry: Sendable {
         var args = ["tool", tool.id, input.path, "--quality", String(options.quality), "--json"]
         if let directory { args += ["--out", directory.path] }
         let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout,
-                                                                       label: input.lastPathComponent)
+                                                                       label: input.lastPathComponent,
+                                                                       progress: options.progress)
         if let output = result.output { return .file(URL(fileURLWithPath: output)) }
         if let text = result.text { return .text(text) }
         throw ConversionError.isolatedFailure(file: input.lastPathComponent, reason: "no result from converter")
