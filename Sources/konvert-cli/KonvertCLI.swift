@@ -7,14 +7,18 @@ import PDFKit
 ///   konvert-cli convert <file>... --to <format> [--out <dir>] [--quality 0.85]
 ///   konvert-cli convert ... --json              one JSON result line (what the app's child process uses)
 ///   konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
-///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json]
-///                                               convert to every offered format, each in a child process
-///   konvert-cli promised <file>... [--to <format>] [--out <dir>]
-///                                               simulate a file-promise drag (Photos, Mail): the wheel for the
-///                                               files' types; with --to, the drop into --out (default ~/Downloads)
+///   konvert-cli tools <file>...                 tool ids offered for the selection (the ⇧⌥ wheel)
+///   konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
+///                                               prints the result path, or the text (read-qr)
+///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
+///                                               every offered format and tool, each in a child process
+///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
+///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
+///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
+    static let registry = ToolRegistry.shared
 
     static func main() async {
         var args = Array(CommandLine.arguments.dropFirst())
@@ -25,6 +29,8 @@ struct KonvertCLI {
             case "formats": try formats(args)
             case "convert": try await convert(args)
             case "combine": try await combine(args)
+            case "tools": try toolList(args)
+            case "tool": try await tool(args)
             case "matrix": try await matrix(args)
             case "promised": try await promised(args)
             default: usage()
@@ -38,6 +44,38 @@ struct KonvertCLI {
         let files = try existingFiles(args)
         let formats = engine.formats(for: files)
         print(formats.isEmpty ? "(no conversions)" : formats.map(\.id).joined(separator: " "))
+    }
+
+    static func toolList(_ args: [String]) throws {
+        let tools = registry.tools(for: try existingFiles(args))
+        print(tools.isEmpty ? "(no tools)" : tools.map(\.id).joined(separator: " "))
+    }
+
+    static func tool(_ args: [String]) async throws {
+        var rest = args
+        guard !rest.isEmpty else { throw CLIError("tool <id> <file>... is required") }
+        let id = rest.removeFirst()
+        guard let tool = registry.tool(id: id) else {
+            throw CLIError("unknown tool \(id) (one of: \(registry.tools.map(\.id).joined(separator: ", ")))")
+        }
+        let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
+        let json = takeFlag("--json", from: &rest)
+        if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
+        for file in try existingFiles(rest) {
+            let start = Date()
+            do {
+                switch try await registry.run(tool, on: file, options: .init(quality: quality), into: out) {
+                case .file(let result):
+                    if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
+                case .text(let text):
+                    if json { printJSON(.init(ok: true, ms: millis(since: start), text: text)) } else { print(text) }
+                }
+            } catch {
+                guard json else { throw error }
+                printJSON(.failure(error, ms: millis(since: start)))
+            }
+        }
     }
 
     static func convert(_ args: [String]) async throws {
@@ -56,7 +94,7 @@ struct KonvertCLI {
                 if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
             } catch {
                 guard json else { throw error }
-                printJSON(.init(ok: false, error: error.localizedDescription, ms: millis(since: start)))
+                printJSON(.failure(error, ms: millis(since: start)))
             }
         }
     }
@@ -73,7 +111,7 @@ struct KonvertCLI {
             if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
         } catch {
             guard json else { throw error }
-            printJSON(.init(ok: false, error: error.localizedDescription, ms: millis(since: start)))
+            printJSON(.failure(error, ms: millis(since: start)))
         }
     }
 
@@ -90,23 +128,25 @@ struct KonvertCLI {
         return true
     }
 
-    /// Every offered format, each conversion in its own child process (this same binary) so a hang
-    /// or crash on one file costs one row, not the run.
+    /// Every offered format, then every offered tool (rows `tool:<id>`), each in its own child process
+    /// (this same binary) so a hang or crash on one file costs one row, not the run. A "nothing to gain"
+    /// result (already small, no QR code) is a skip, not a failure.
     static func matrix(_ args: [String]) async throws {
         var rest = args
         let outArg = take("--out", from: &rest)
         let timeout = take("--timeout", from: &rest).flatMap(Double.init) ?? ConversionEngine.isolatedTimeout
         let json = takeFlag("--json", from: &rest)
+        let withTools = !takeFlag("--no-tools", from: &rest)
         guard let file = try existingFiles(rest).first else { throw CLIError("matrix needs a file") }
         let out = URL(fileURLWithPath: outArg ?? NSTemporaryDirectory() + "konvert-matrix-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let tool = Bundle.main.executableURL?.path ?? CommandLine.arguments[0]
+        let helper = selfPath
         var failures = 0
         for format in engine.formats(for: [file]) {
             let start = Date()
             var row: [String: Any] = ["format": format.id]
             do {
-                let result = try await engine.convertIsolated(file, to: format, into: out, tool: tool, timeout: timeout,
+                let result = try await engine.convertIsolated(file, to: format, into: out, tool: helper, timeout: timeout,
                                                               forceIsolation: true)
                 let size = totalSize(of: result)
                 let pages = result.pathExtension.lowercased() == "pdf" ? PDFDocument(url: result)?.pageCount : nil
@@ -118,13 +158,38 @@ struct KonvertCLI {
                           + (pages.map { "  \($0) pages" } ?? ""))
                 }
             } catch {
-                failures += 1
-                row["ok"] = false; row["ms"] = millis(since: start); row["error"] = error.localizedDescription
-                if !json { print("  FAIL \(format.id)  \(error.localizedDescription)") }
+                if !recordFailure(error, label: format.id, into: &row, start: start, json: json) { failures += 1 }
             }
-            if json, let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) {
-                print(String(decoding: data, as: UTF8.self))
+            printRow(row, json: json)
+        }
+        for tool in withTools ? registry.tools(for: [file]) : [] {
+            let start = Date()
+            let label = "tool:\(tool.id)"
+            var row: [String: Any] = ["format": label]
+            do {
+                let outcome = try await registry.runIsolated(tool, on: file, into: out, helper: helper, timeout: timeout,
+                                                             forceIsolation: true)
+                row["ok"] = true; row["ms"] = millis(since: start)
+                switch outcome {
+                case .file(let result):
+                    let size = totalSize(of: result)
+                    row["bytes"] = size
+                    if !json {
+                        print(String(format: "  ok   %-18@ %6.0f ms  %@", label, Date().timeIntervalSince(start) * 1000,
+                                     ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)))
+                    }
+                case .text(let text):
+                    // The text itself may be private (a ticket URL); the matrix only records its length.
+                    row["bytes"] = text.utf8.count
+                    if !json {
+                        print(String(format: "  ok   %-18@ %6.0f ms  %ld characters of text", label,
+                                     Date().timeIntervalSince(start) * 1000, text.count))
+                    }
+                }
+            } catch {
+                if !recordFailure(error, label: label, into: &row, start: start, json: json) { failures += 1 }
             }
+            printRow(row, json: json)
         }
         if !json { print("output: \(out.path)") }
         if failures > 0 { exit(1) }
@@ -140,15 +205,29 @@ struct KonvertCLI {
             }
             return format
         }
+        let tool = try take("--tool", from: &rest).map { id in
+            guard let tool = registry.tool(id: id) else {
+                throw CLIError("unknown tool \(id) (one of: \(registry.tools.map(\.id).joined(separator: ", ")))")
+            }
+            return tool
+        }
         let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? PromisedDrop.downloadsFolder
         let files = try existingFiles(rest)
         let types = FilePromise.contentTypes(forPromised: files.map { ConversionEngine.contentType(of: $0)?.identifier ?? "" })
         let formats = engine.formats(forTypes: types)
+        let tools = registry.tools(forTypes: types)
         print("wheel: " + (formats.isEmpty ? "(no conversions)" : formats.map(\.id).joined(separator: " ")))
-        guard let target else { return }
+        print("tools: " + (tools.isEmpty ? "(no tools)" : tools.map(\.id).joined(separator: " ")))
+        guard target != nil || tool != nil else { return }
         let drop = try PromisedDrop(source: CopiedFiles(files: files))
-        let result = await drop.run(to: target, into: out, engine: engine)
+        let result = if let tool {
+            await drop.run(tool, registry: registry, into: out)
+        } else {
+            await drop.run(to: target!, into: out, engine: engine)
+        }
         result.outputs.forEach { print($0.path) }
+        result.texts.forEach { print($0) }
+        result.skipped.forEach { print("skipped: \($0)") }
         print("temp folder removed: \(!FileManager.default.fileExists(atPath: drop.folder.path))")
         if !result.errors.isEmpty { throw CLIError(result.errors.joined(separator: "; ")) }
     }
@@ -170,6 +249,24 @@ struct KonvertCLI {
     }
 
     // MARK: helpers
+
+    /// This binary, for matrix child processes.
+    static var selfPath: String { Bundle.main.executableURL?.path ?? CommandLine.arguments[0] }
+
+    /// Fills a failed matrix row. Returns true when it was only a skip ("nothing to gain").
+    static func recordFailure(_ error: any Error, label: String, into row: inout [String: Any], start: Date, json: Bool) -> Bool {
+        let skipped: Bool
+        if case ConversionError.nothingToGain = error { skipped = true } else { skipped = false }
+        row["ok"] = false; row["ms"] = millis(since: start); row["error"] = error.localizedDescription
+        if skipped { row["skipped"] = true }
+        if !json { print("  \(skipped ? "skip" : "FAIL") \(label)  \(error.localizedDescription)") }
+        return skipped
+    }
+
+    static func printRow(_ row: [String: Any], json: Bool) {
+        guard json, let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
+        print(String(decoding: data, as: UTF8.self))
+    }
 
     /// File size, or the sum of the files inside for folder outputs (PDF pages).
     static func totalSize(of url: URL) -> Int {
@@ -206,8 +303,10 @@ struct KonvertCLI {
         usage: konvert-cli formats <file>...
                konvert-cli convert <file>... --to <format> [--out <dir>] [--quality 0.85] [--json]
                konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
-               konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json]
-               konvert-cli promised <file>... [--to <format>] [--out <dir>]
+               konvert-cli tools <file>...
+               konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
+               konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
+               konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
         """)
         exit(2)
     }

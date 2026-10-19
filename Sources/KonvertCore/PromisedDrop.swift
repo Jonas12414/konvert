@@ -84,6 +84,50 @@ public final class PromisedDrop: Sendable {
         timeout: Duration = PromisedDrop.defaultTimeout,
         onReceived: (@Sendable (Int) async -> Void)? = nil
     ) async -> BatchResult {
+        await run(into: destination, timeout: timeout, onReceived: onReceived) { files in
+            var result = BatchResult()
+            var pending: [URL] = []
+            for file in files {
+                guard format != .combinedPDF, engine.isAlready(file, format) else {
+                    pending.append(file)
+                    continue
+                }
+                do {
+                    result.outputs.append(try OutputNaming.place(file, in: destination,
+                                                                 baseName: file.deletingPathExtension().lastPathComponent,
+                                                                 fileExtension: file.pathExtension))
+                } catch {
+                    result.errors.append(error.localizedDescription)
+                }
+            }
+            result.append(await engine.convertAll(pending, to: format, options: options, into: destination,
+                                                  maxParallel: maxParallel))
+            return result
+        }
+    }
+
+    /// The same for a ⇧⌥ tool: results land in `destination` as `<name><suffix>.<ext>` (Read QR only
+    /// returns text), then the temp folder is deleted.
+    public func run(
+        _ tool: any Tool,
+        registry: ToolRegistry = .shared,
+        into destination: URL,
+        options: ConversionOptions = .init(),
+        maxParallel: Int = 4,
+        timeout: Duration = PromisedDrop.defaultTimeout,
+        onReceived: (@Sendable (Int) async -> Void)? = nil
+    ) async -> BatchResult {
+        await run(into: destination, timeout: timeout, onReceived: onReceived) { files in
+            await registry.runAll(tool, on: files, options: options, into: destination, maxParallel: maxParallel)
+        }
+    }
+
+    private func run(
+        into destination: URL,
+        timeout: Duration,
+        onReceived: (@Sendable (Int) async -> Void)?,
+        process: ([URL]) async -> BatchResult
+    ) async -> BatchResult {
         defer { discard() }
         let received = await collect(timeout: timeout)
         var result = BatchResult(errors: received.errors)
@@ -96,22 +140,7 @@ public final class PromisedDrop: Sendable {
             result.errors.append(error.localizedDescription)
             return result
         }
-        var pending: [URL] = []
-        for file in received.files {
-            guard format != .combinedPDF, engine.isAlready(file, format) else {
-                pending.append(file)
-                continue
-            }
-            do {
-                result.outputs.append(try OutputNaming.place(file, in: destination,
-                                                             baseName: file.deletingPathExtension().lastPathComponent,
-                                                             fileExtension: file.pathExtension))
-            } catch {
-                result.errors.append(error.localizedDescription)
-            }
-        }
-        result.append(await engine.convertAll(pending, to: format, options: options, into: destination,
-                                              maxParallel: maxParallel))
+        result.append(await process(received.files))
         return result
     }
 

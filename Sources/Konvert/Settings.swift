@@ -24,6 +24,7 @@ struct SettingsView: View {
         Form {
             Section("Gesture") {
                 LabeledContent("Convert", value: "Hold ⇧ Shift while dragging files")
+                LabeledContent("Tools", value: "Hold ⇧⌥ Shift-Option while dragging files")
             }
             Section("App") {
                 Toggle("Open at login", isOn: $openAtLogin)

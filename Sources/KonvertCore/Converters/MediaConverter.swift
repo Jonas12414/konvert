@@ -118,20 +118,40 @@ struct Probe: Sendable {
     var videoCodec: String?
     var audioCodec: String?
     var duration: Double?
+    /// Stored frame size of the first video stream (before `rotation` is applied).
+    var width: Int?
+    var height: Int?
+    /// Display-matrix rotation in degrees, counter-clockwise (ffprobe's sign convention). 0 when absent.
+    var rotation: Int = 0
+    var frameRate: Double?
+    /// Video stream bit rate, else the container's.
+    var videoBitRate: Int?
+    var pixelFormat: String?
+
+    var is10Bit: Bool { pixelFormat.map { $0.contains("10") || $0.contains("p010") } ?? false }
 
     static func inspect(_ url: URL) async throws -> Probe {
         let json = try await Tools.capture("ffprobe", [
-            "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,disposition",
+            "-v", "error", "-show_entries",
+            "format=duration,bit_rate:stream=codec_type,codec_name,disposition,width,height,bit_rate,avg_frame_rate,r_frame_rate,pix_fmt:stream_side_data=rotation",
             "-of", "json", url.path,
         ])
         struct Output: Decodable {
             struct Stream: Decodable {
                 struct Disposition: Decodable { let attached_pic: Int? }
+                struct SideData: Decodable { let rotation: Int? }
                 let codec_type: String?
                 let codec_name: String?
                 let disposition: Disposition?
+                let width: Int?
+                let height: Int?
+                let bit_rate: String?
+                let avg_frame_rate: String?
+                let r_frame_rate: String?
+                let pix_fmt: String?
+                let side_data_list: [SideData]?
             }
-            struct Container: Decodable { let duration: String? }
+            struct Container: Decodable { let duration: String?; let bit_rate: String? }
             let streams: [Stream]?
             let format: Container?
         }
@@ -140,7 +160,22 @@ struct Probe: Sendable {
         // Album art in audio files shows up as a "video" stream with attached_pic; it's not a video.
         let video = streams.first { $0.codec_type == "video" && $0.disposition?.attached_pic != 1 }
         let audio = streams.first { $0.codec_type == "audio" }
+        let rate = [video?.avg_frame_rate, video?.r_frame_rate].lazy.compactMap { $0.flatMap(Self.fraction) }
+            .first { $0 > 0 && $0 <= 240 }
         return Probe(videoCodec: video?.codec_name, audioCodec: audio?.codec_name,
-                     duration: output.format?.duration.flatMap(Double.init))
+                     duration: output.format?.duration.flatMap(Double.init),
+                     width: video?.width, height: video?.height,
+                     rotation: video?.side_data_list?.lazy.compactMap(\.rotation).first ?? 0,
+                     frameRate: rate,
+                     videoBitRate: (video?.bit_rate ?? output.format?.bit_rate).flatMap(Int.init),
+                     pixelFormat: video?.pix_fmt)
+    }
+
+    /// "30000/1001" → 29.97
+    static func fraction(_ text: String) -> Double? {
+        let parts = text.split(separator: "/").compactMap { Double($0) }
+        guard let first = parts.first else { return nil }
+        guard parts.count == 2 else { return first }
+        return parts[1] == 0 ? nil : first / parts[1]
     }
 }

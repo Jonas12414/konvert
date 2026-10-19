@@ -8,12 +8,25 @@ public struct ChildResult: Codable, Sendable, Equatable {
     public var output: String?
     public var error: String?
     public var ms: Int
+    /// Text result of a tool that produces no file (Read QR).
+    public var text: String?
+    /// The failure was `ConversionError.nothingToGain` (already small enough, no QR code, ...), not a bug.
+    public var skipped: Bool?
 
-    public init(ok: Bool, output: String? = nil, error: String? = nil, ms: Int = 0) {
+    public init(ok: Bool, output: String? = nil, error: String? = nil, ms: Int = 0, text: String? = nil, skipped: Bool? = nil) {
         self.ok = ok
         self.output = output
         self.error = error
         self.ms = ms
+        self.text = text
+        self.skipped = skipped
+    }
+
+    /// The JSON line for a failed conversion or tool run.
+    public static func failure(_ error: any Error, ms: Int) -> ChildResult {
+        var skipped: Bool?
+        if case ConversionError.nothingToGain = error { skipped = true }
+        return ChildResult(ok: false, error: error.localizedDescription, ms: ms, skipped: skipped)
     }
 }
 
@@ -76,6 +89,14 @@ public extension ConversionEngine {
     }
 
     private func runChild(_ args: [String], tool: String, timeout: TimeInterval, label: String) async throws -> URL {
+        let result = try await runChildProcess(args, tool: tool, timeout: timeout, label: label)
+        guard let output = result.output else { throw ConversionError.reported(result.error ?? "Couldn't convert \(label)") }
+        return URL(fileURLWithPath: output)
+    }
+
+    /// Runs `tool args...` and returns its successful result line. A child that hangs, crashes or prints no
+    /// result throws `isolatedFailure`; a reported failure throws `nothingToGain` or `reported`.
+    func runChildProcess(_ args: [String], tool: String, timeout: TimeInterval, label: String) async throws -> ChildResult {
         // The child's temp files live in a folder the parent owns, so a killed child leaves nothing behind.
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("Konvert-child-\(UUID().uuidString)", isDirectory: true)
@@ -95,9 +116,10 @@ public extension ConversionEngine {
         else {
             throw ConversionError.isolatedFailure(file: label, reason: "no result from converter")
         }
-        guard result.ok, let output = result.output else {
-            throw ConversionError.reported(result.error ?? "Couldn't convert \(label)")
+        guard result.ok else {
+            let message = result.error ?? "Couldn't convert \(label)"
+            throw result.skipped == true ? ConversionError.nothingToGain(message) : ConversionError.reported(message)
         }
-        return URL(fileURLWithPath: output)
+        return result
     }
 }

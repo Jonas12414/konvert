@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast. Open: WebM/MKV/AVIF output, cancel, HDR→SDR tone mapping, per-file "has audio" check before the wheel | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
-| 4 | ⇧⌥ tools wheel | compress, resize, strip metadata (ImageIO/ffmpeg, no ExifTool), crop, rotate, QR read (Vision), OCR → TXT/searchable PDF (beyond Tangerine), trim, speed | each tool in CLI + wheel | sprint T17 |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). Open: crop, OCR → TXT/searchable PDF (beyond Tangerine), trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | sprint T17 (Office only) |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 
@@ -68,6 +68,21 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 3. **Animated GIF → WebP** keeps the first frame only (cwebp). gif2webp comes in Phase 3.
 4. **Office fidelity** will never be pixel-perfect without MS Office/LibreOffice.
 5. **The 188-conversion matrix** needs a real-file fixture set (`Tests/Fixtures/real/`, gitignored).
+
+## Tools notes (T17a)
+- **Gesture:** ⌥ held when the drag is first seen → tools wheel. Pressing ⌥ after the format wheel appeared switches
+  it to tools; never back, so letting go of the keys before the drop can't swap the slices under the cursor.
+- **Compress:** JPG/HEIC re-encode at 0.7 straight from the source (metadata and orientation tag untouched), WebP via
+  cwebp at 0.7, PNG/TIFF stay lossless (PNG drops an alpha channel that is opaque everywhere; real PNGs: 0–35 %
+  smaller, often "already as small as it gets"), PDF = "Smaller", video ≈ half the bit rate with VideoToolbox inside
+  bits-per-pixel bounds (iPhone 1080p HEVC 33 MB → 9 MB). Under 5 % saved → `nothingToGain` (info toast, no file).
+- **Strip metadata:** JPG = lossless copy keeping only the orientation tag. HEIC/PNG/TIFF/WebP are re-encoded from
+  upright pixels (ImageIO keeps HEIC XMP on a copy), HEIC at ≥ 0.9, so the file can grow (iPhone HEIC 1.3 → 2.2 MB)
+  and loses its HDR gain map. PDF: info dictionary emptied, Quartz re-stamps Producer and dates. Media: ffmpeg stream
+  copy with `-map_metadata -1`; the display matrix (rotation) is picture geometry and stays.
+- **Rotate:** JPG/HEIC/TIFF get a new orientation tag (lossless, same bytes of image data), PNG/BMP/WebP pixels are
+  moved, PDF pages get `rotation + 90`, video gets a new display matrix (`-display_rotation`, stream copy, ffmpeg ≥ 7).
+- **Resize video:** short side to 1080/720 after applying the rotation, so a portrait clip stays portrait; never upscales.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

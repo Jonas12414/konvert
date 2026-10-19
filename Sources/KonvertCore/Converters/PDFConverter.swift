@@ -29,13 +29,7 @@ public struct PDFConverter: Converter {
             return request.output
 
         case .smallerPDF:
-            let options: [PDFDocumentWriteOption: Any] = [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]
-            guard document.write(to: request.output, withOptions: options) else { throw ConversionError.encodeFailed("PDF") }
-            let before = (try? request.input.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            let after = (try? request.output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
-            guard after < Int(Double(before) * 0.95) else {
-                throw ConversionError.nothingToGain("\(request.input.lastPathComponent) is already as small as it gets")
-            }
+            try Self.writeSmaller(document, from: request.input, to: request.output)
             return request.output
 
         case .jpg, .png:
@@ -50,6 +44,18 @@ public struct PDFConverter: Converter {
 
         default:
             throw ConversionError.unsupported("PDF to \(request.format.name)")
+        }
+    }
+
+    /// Re-saves with images as screen-resolution JPEGs. Throws `nothingToGain` unless the result is
+    /// at least 5 % smaller than `input`. Shared by "Smaller" and the Compress tool.
+    static func writeSmaller(_ document: PDFDocument, from input: URL, to output: URL) throws {
+        let options: [PDFDocumentWriteOption: Any] = [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]
+        guard document.write(to: output, withOptions: options) else { throw ConversionError.encodeFailed("PDF") }
+        let before = (try? input.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let after = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
+        guard after < Int(Double(before) * 0.95) else {
+            throw ConversionError.nothingToGain("\(input.lastPathComponent) is already as small as it gets")
         }
     }
 
@@ -79,6 +85,10 @@ public struct PDFConverter: Converter {
 
     /// Renders a page on white at `dpi`, honouring the page's rotation.
     static func render(_ page: PDFPage, as format: Format, quality: Double, to url: URL) throws {
+        try Imaging.encode(try renderImage(page, format: format), as: format, quality: quality, to: url)
+    }
+
+    static func renderImage(_ page: PDFPage, format: Format = .png) throws -> CGImage {
         let box = page.bounds(for: .mediaBox)
         let quarterTurns = (page.rotation / 90) % 2 != 0
         let size = quarterTurns ? CGSize(width: box.height, height: box.width) : box.size
@@ -94,7 +104,7 @@ public struct PDFConverter: Converter {
         context.scaleBy(x: scale, y: scale)
         page.draw(with: .mediaBox, to: context)
         guard let image = context.makeImage() else { throw ConversionError.encodeFailed(format.name) }
-        try Imaging.encode(image, as: format, quality: quality, to: url)
+        return image
     }
 }
 
