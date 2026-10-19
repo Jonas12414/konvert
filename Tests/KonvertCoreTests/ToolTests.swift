@@ -157,20 +157,26 @@ enum ToolFixture {
         #expect(registry.tool(id: "nope") == nil)
     }
 
+    /// Images and PDFs end with Read QR and the three OCR tools.
+    static let textTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf"]
+
     @Test func offersToolsByKindAndSize() async throws {
         let dir = try Fixture.directory()
         let small = try Fixture.image(.png, name: "small", in: dir)
-        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata", "read-qr"])
+        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata"] + Self.textTools)
 
         let big = try Fixture.image(.jpg, name: "big", width: 3000, height: 2000, in: dir)
-        #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata", "read-qr"])
+        #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"]
+            + Self.textTools)
+        // The fullest wheel still fits one ring.
+        #expect(ids([big]).count <= 10)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
-        #expect(ids([pdf]) == ["compress", "rotate-right", "strip-metadata", "read-qr"])
+        #expect(ids([pdf]) == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
         // A selection gets the tools every file supports.
-        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata", "read-qr"])
+        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
         // BMP can be resized and rotated, but there is nothing to compress or strip.
-        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["resize-50", "rotate-right", "read-qr"])
+        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["resize-50", "rotate-right"] + Self.textTools)
 
         let txt = dir.appendingPathComponent("notes.txt")
         try Data("hi".utf8).write(to: txt)
@@ -181,9 +187,10 @@ enum ToolFixture {
 
     @Test func promisedTypesGetToolsWithoutAFile() {
         #expect(registry.tools(forTypes: [.jpeg]).map(\.id)
-            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata", "read-qr"])
+            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"] + Self.textTools)
         #expect(registry.tools(forTypes: [.plainText]).isEmpty)
-        #expect(registry.tools(forTypes: [.jpeg, .pdf]).map(\.id) == ["compress", "rotate-right", "strip-metadata", "read-qr"])
+        #expect(registry.tools(forTypes: [.jpeg, .pdf]).map(\.id)
+            == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
         if MediaConverter.available {
             #expect(registry.tools(forTypes: [.quickTimeMovie]).map(\.id)
                 == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata"])
