@@ -8,6 +8,9 @@ import KonvertCore
 ///   konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
 ///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json]
 ///                                               convert to every offered format, each in a child process
+///   konvert-cli promised <file>... [--to <format>] [--out <dir>]
+///                                               simulate a file-promise drag (Photos, Mail): the wheel for the
+///                                               files' types; with --to, the drop into --out (default ~/Downloads)
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -22,6 +25,7 @@ struct KonvertCLI {
             case "convert": try await convert(args)
             case "combine": try await combine(args)
             case "matrix": try await matrix(args)
+            case "promised": try await promised(args)
             default: usage()
             }
         } catch {
@@ -122,6 +126,45 @@ struct KonvertCLI {
         if failures > 0 { exit(1) }
     }
 
+    /// The files are "promised" by type, then copied into a private temp folder at the drop, as Photos or
+    /// Mail would write them, converted into --out, and the temp copies are deleted. Same code as the app.
+    static func promised(_ args: [String]) async throws {
+        var rest = args
+        let target = try take("--to", from: &rest).map { id in
+            guard let format = Format.with(id: id) else {
+                throw CLIError("unknown format \(id) (one of: \(Format.all.map(\.id).joined(separator: ", ")))")
+            }
+            return format
+        }
+        let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? PromisedDrop.downloadsFolder
+        let files = try existingFiles(rest)
+        let types = FilePromise.contentTypes(forPromised: files.map { ConversionEngine.contentType(of: $0)?.identifier ?? "" })
+        let formats = engine.formats(forTypes: types)
+        print("wheel: " + (formats.isEmpty ? "(no conversions)" : formats.map(\.id).joined(separator: " ")))
+        guard let target else { return }
+        let drop = try PromisedDrop(source: CopiedFiles(files: files))
+        let result = await drop.run(to: target, into: out, engine: engine)
+        result.outputs.forEach { print($0.path) }
+        print("temp folder removed: \(!FileManager.default.fileExists(atPath: drop.folder.path))")
+        if !result.errors.isEmpty { throw CLIError(result.errors.joined(separator: "; ")) }
+    }
+
+    /// Plays the source app of a promise drag with files from disk.
+    struct CopiedFiles: FilePromiseSource {
+        let files: [URL]
+        var promisedCount: Int { files.count }
+
+        func receive(into folder: URL, deliver: @escaping @Sendable (Result<URL, any Error>) -> Void) {
+            for file in files {
+                deliver(Result {
+                    let copy = folder.appendingPathComponent(file.lastPathComponent)
+                    try FileManager.default.copyItem(at: file, to: copy)
+                    return copy
+                })
+            }
+        }
+    }
+
     // MARK: helpers
 
     /// File size, or the sum of the files inside for folder outputs (PDF pages).
@@ -160,6 +203,7 @@ struct KonvertCLI {
                konvert-cli convert <file>... --to <format> [--out <dir>] [--quality 0.85] [--json]
                konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json]
+               konvert-cli promised <file>... [--to <format>] [--out <dir>]
         """)
         exit(2)
     }

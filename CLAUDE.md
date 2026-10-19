@@ -11,6 +11,7 @@ Scripts/install.sh              # package + install to /Applications + relaunch 
 Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
 Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format, pass/fail + timing
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file> --to jpg --out <dir>   # simulated Photos/Mail drop
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 ```
@@ -22,7 +23,8 @@ ships without module files here.
 
 ## Layout
 - `Sources/KonvertCore`: UI-free engine. `Format` (catalog + wheel order), `Converter` protocol,
-  `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming), `Tools` (helper CLIs:
+  `ConversionEngine` (format lookup, temp-then-move, Finder-style ` 2` naming, `convertAll` batches),
+  `FilePromise` + `PromisedDrop` (Photos/Mail/Safari file promises → private temp folder → ~/Downloads), `Tools` (helper CLIs:
   bundled `Contents/Resources/Tools` first, then Homebrew), `Imaging` (ImageIO/CG plumbing),
   `Converters/DocumentConverter` (AppKit importers, SVG), `Converters/PDFConverter` (pages → images, text,
   smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the

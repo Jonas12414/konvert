@@ -1,4 +1,6 @@
 import AppKit
+import KonvertCore
+import UniformTypeIdentifiers
 
 /// Watches system-wide mouse drags and fires once per drag when files are being
 /// dragged with Shift held. Mouse monitors need no Accessibility permission.
@@ -6,6 +8,8 @@ import AppKit
 final class DragMonitor {
     var isEnabled = true
     var onFileDrag: (([URL], NSPoint) -> Void)?
+    /// Photos, Mail and Safari drag file promises: only the promised types are known until the drop.
+    var onPromiseDrag: (([UTType], NSPoint) -> Void)?
 
     private let dragPasteboard = NSPasteboard(name: .drag)
     private var monitors: [Any] = []
@@ -38,8 +42,14 @@ final class DragMonitor {
         else { return }
         let urls = dragPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else {
-            Log.drag.notice("shift-drag without file URLs (types: \(self.dragPasteboard.types?.map(\.rawValue) ?? [], privacy: .public))")
             firedForCurrentDrag = true
+            let promised = FilePromise.contentTypes(on: dragPasteboard)
+            guard !promised.isEmpty else {
+                Log.drag.notice("shift-drag without file URLs (types: \(self.dragPasteboard.types?.map(\.rawValue) ?? [], privacy: .public); promised: \(FilePromise.promisedTypes(on: self.dragPasteboard), privacy: .public))")
+                return
+            }
+            Log.drag.notice("shift-drag with \(promised.count) promised file(s): \(promised.map(\.identifier).joined(separator: " "), privacy: .public)")
+            onPromiseDrag?(promised, NSEvent.mouseLocation)
             return
         }
         Log.drag.notice("shift-drag with \(urls.count) file(s)")
