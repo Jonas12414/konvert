@@ -1,0 +1,146 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// What a tool hands back: a new file (in the work directory, placed by the registry) or text (Read QR).
+public enum ToolOutcome: Sendable, Equatable {
+    case file(URL)
+    case text(String)
+}
+
+public struct ToolRequest: Sendable {
+    public let input: URL
+    /// Suggested result path inside `workDirectory`, with the input's own extension. A tool may write
+    /// elsewhere in `workDirectory`; the registry moves whatever `.file` it returns.
+    public let output: URL
+    /// Private scratch folder for this run, deleted afterwards.
+    public let workDirectory: URL
+    public let options: ConversionOptions
+}
+
+/// One operation on a file that keeps its kind: compress, resize, strip metadata, rotate, read a QR code.
+/// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
+/// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
+public protocol Tool: Sendable {
+    /// Stable id for the CLI (`konvert-cli tool <id>`) and the child-process protocol.
+    var id: String { get }
+    /// Label on the wheel and in toasts.
+    var name: String { get }
+    /// Appended to the result's base name: `photo (compressed).jpg`.
+    var nameSuffix: String { get }
+    /// Whether this tool is offered for the file. Must be fast (wheel latency): type and header checks only.
+    func applies(to url: URL) -> Bool
+    /// Writes the result into `request.workDirectory` and returns it, or returns text.
+    /// Throws `ConversionError.nothingToGain` when the result would be pointless (no smaller, already that size).
+    func run(_ request: ToolRequest) async throws -> ToolOutcome
+}
+
+public final class ToolRegistry: Sendable {
+    /// Wheel order.
+    public static let shared = ToolRegistry(tools: [
+        CompressTool(),
+        ResizeTool(.half), ResizeTool(.maxSide(2048)), ResizeTool(.maxSide(1080)),
+        ResizeTool(.videoHeight(1080)), ResizeTool(.videoHeight(720)),
+        RotateTool(),
+        StripMetadataTool(),
+        ReadQRTool(),
+    ])
+
+    public let tools: [any Tool]
+
+    public init(tools: [any Tool]) {
+        self.tools = tools
+    }
+
+    public func tool(id: String) -> (any Tool)? {
+        tools.first { $0.id == id.lowercased() }
+    }
+
+    /// Tools that apply to every file in the selection, in wheel order.
+    public func tools(for urls: [URL]) -> [any Tool] {
+        guard !urls.isEmpty else { return [] }
+        return tools.filter { tool in urls.allSatisfy(tool.applies(to:)) }
+    }
+
+    /// Runs `tool` on `input` and places a file result next to it (or in `directory`) as
+    /// `<name><nameSuffix>.<ext>`, never overwriting anything.
+    public func run(_ tool: any Tool, on input: URL, options: ConversionOptions = .init(),
+                    into directory: URL? = nil) async throws -> ToolOutcome {
+        guard tool.applies(to: input) else {
+            throw ConversionError.unsupported("\(input.lastPathComponent) with \(tool.name)")
+        }
+        let work = try ConversionEngine.makeWorkDirectory()
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        let baseName = input.deletingPathExtension().lastPathComponent
+        let request = ToolRequest(input: input,
+                                  output: work.appendingPathComponent(baseName).appendingPathExtension(input.pathExtension),
+                                  workDirectory: work, options: options)
+        switch try await tool.run(request) {
+        case .text(let text):
+            return .text(text)
+        case .file(let produced):
+            guard FileManager.default.fileExists(atPath: produced.path) else { throw ConversionError.encodeFailed(tool.name) }
+            let placed = try OutputNaming.place(produced, in: directory ?? input.deletingLastPathComponent(),
+                                                baseName: baseName + tool.nameSuffix, fileExtension: produced.pathExtension)
+            return .file(placed)
+        }
+    }
+
+    /// Like `run`, but PDFs (PDFKit can hang or crash on hostile files) go through a `konvert-cli tool ... --json`
+    /// child that is killed after `timeout`, exactly like `ConversionEngine.convertIsolated`.
+    public func runIsolated(
+        _ tool: any Tool,
+        on input: URL,
+        options: ConversionOptions = .init(),
+        into directory: URL? = nil,
+        helper: String = "konvert-cli",
+        timeout: TimeInterval = ConversionEngine.isolatedTimeout,
+        forceIsolation: Bool = false
+    ) async throws -> ToolOutcome {
+        guard forceIsolation || ConversionEngine.needsIsolation(input), Tools.path(helper) != nil else {
+            return try await run(tool, on: input, options: options, into: directory)
+        }
+        var args = ["tool", tool.id, input.path, "--quality", String(options.quality), "--json"]
+        if let directory { args += ["--out", directory.path] }
+        let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout,
+                                                                       label: input.lastPathComponent)
+        if let output = result.output { return .file(URL(fileURLWithPath: output)) }
+        if let text = result.text { return .text(text) }
+        throw ConversionError.isolatedFailure(file: input.lastPathComponent, reason: "no result from converter")
+    }
+}
+
+/// What a tool sees of a file: decided by type, without opening it.
+enum ToolInput: Equatable {
+    /// Any image ImageIO reads; the format is nil when it isn't one Konvert writes (RAW, HEIF, ...).
+    case image(Format?)
+    case pdf
+    /// MOV/MP4/M4V: containers ffmpeg can write back as the same kind with H.264/HEVC + AAC.
+    case video
+    case audio
+
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+    static let audioExtensions: Set<String> = ["mp3", "m4a", "wav", "aiff", "aif", "flac"]
+
+    static func of(_ url: URL) -> ToolInput? {
+        guard let type = ConversionEngine.contentType(of: url) else { return nil }
+        if type.conforms(to: .pdf) { return .pdf }
+        let ext = url.pathExtension.lowercased()
+        if type.conforms(to: .movie) || type.conforms(to: .video) {
+            return videoExtensions.contains(ext) && MediaConverter.available ? .video : nil
+        }
+        if type.conforms(to: .audio) {
+            return audioExtensions.contains(ext) && MediaConverter.available ? .audio : nil
+        }
+        if type.conforms(to: .image), ImageConverter.readableTypes.contains(type.identifier) {
+            return .image(Format.matching(type))
+        }
+        return nil
+    }
+
+    /// The image format, when the file is an image Konvert can write back in its own format.
+    var editableImage: Format? {
+        guard case .image(let format?) = self, ImageOps.editable.contains(format) else { return nil }
+        return format
+    }
+}
