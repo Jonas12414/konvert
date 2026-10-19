@@ -36,16 +36,67 @@ public enum Tools {
         try await execute(name, arguments, captureStdout: true, timeout: timeout, environment: environment, onStdoutLine: nil)
     }
 
-    private final class TimeoutFlag: @unchecked Sendable {
+    /// Kills every process whose arguments contain `pattern` (SIGKILL), e.g. a soffice.bin left behind by a killed
+    /// launcher, matched by its private profile folder.
+    public static func killProcesses(matching pattern: String) {
+        let pkill = Process()
+        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkill.arguments = ["-9", "-f", pattern]
+        pkill.standardOutput = FileHandle.nullDevice
+        pkill.standardError = FileHandle.nullDevice
+        try? pkill.run()
+        pkill.waitUntilExit()
+    }
+
+    /// Shared between the task, its cancellation handler, the timeout timer and the termination handler.
+    private final class RunState: @unchecked Sendable {
         private let lock = NSLock()
-        private var value = false
-        var fired: Bool { lock.lock(); defer { lock.unlock() }; return value }
-        func fire() { lock.lock(); value = true; lock.unlock() }
+        private var process: Process?
+        private var cancelled = false
+        private var timedOut = false
+
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        var hasTimedOut: Bool { lock.withLock { timedOut } }
+
+        /// Remembers the process before it's launched; false when the task was cancelled already.
+        func attach(_ process: Process) -> Bool {
+            lock.withLock {
+                self.process = process
+                return !cancelled
+            }
+        }
+
+        func cancel() {
+            let process = lock.withLock { () -> Process? in
+                cancelled = true
+                return self.process
+            }
+            if let process { Self.stop(process) }
+        }
+
+        func timeOut() {
+            let process = lock.withLock { () -> Process? in
+                timedOut = true
+                return self.process
+            }
+            if let process { Self.stop(process) }
+        }
+
+        /// SIGTERM (ffmpeg then finishes its file quickly), SIGKILL 2 s later if it's still there.
+        static func stop(_ process: Process) {
+            guard process.isRunning else { return }
+            let pid = process.processIdentifier
+            process.terminate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                if process.isRunning { kill(pid, SIGKILL) }
+            }
+        }
     }
 
     private static func execute(_ name: String, _ arguments: [String], captureStdout: Bool,
                                 timeout: TimeInterval?, environment: [String: String]?,
                                 onStdoutLine: (@Sendable (Substring) -> Void)?) async throws -> String {
+        try Task.checkCancellation()
         guard let executable = path(name) else { throw ConversionError.toolMissing(name) }
         let fm = FileManager.default
         let stderrLog = fm.temporaryDirectory.appendingPathComponent("konvert-\(UUID().uuidString).err")
@@ -60,55 +111,76 @@ public enum Tools {
         let stdoutHandle = try FileHandle(forWritingTo: stdoutLog)
         let lines = onStdoutLine.map(LineSplitter.init)
         let pipe = lines == nil ? nil : Pipe()
+        /// Signalled when the reader saw the end of stdout, i.e. it has fed every line.
+        let stdoutDone = DispatchSemaphore(value: 0)
+        let state = RunState()
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-            process.standardInput = FileHandle.nullDevice
-            if let environment { process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 } }
-            let timedOut = TimeoutFlag()
-            process.standardError = stderrHandle
-            if let pipe, let lines {
-                process.standardOutput = pipe
-                pipe.fileHandleForReading.readabilityHandler = { handle in lines.feed(handle.availableData) }
-            } else {
-                process.standardOutput = captureStdout ? stdoutHandle : FileHandle.nullDevice
-            }
-            process.terminationHandler = { finished in
-                pipe?.fileHandleForReading.readabilityHandler = nil
-                try? stderrHandle.close()
-                try? stdoutHandle.close()
-                if timedOut.fired {
-                    continuation.resume(throwing: ConversionError.timedOut(tool: name, seconds: timeout ?? 0))
-                } else if finished.terminationReason == .uncaughtSignal {
-                    continuation.resume(throwing: ConversionError.crashed(tool: name, signal: finished.terminationStatus))
-                } else if finished.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    let output = (try? String(contentsOf: stderrLog, encoding: .utf8)) ?? ""
-                    let tail = output.split(separator: "\n").suffix(3).joined(separator: " ")
-                    continuation.resume(throwing: ConversionError.toolFailed(tool: name, message: tail))
-                }
-            }
-            do {
-                try process.run()
-                if let timeout {
-                    let pid = process.processIdentifier
-                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                        guard process.isRunning else { return }
-                        timedOut.fire()
-                        process.terminate()
-                        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-                            if process.isRunning { kill(pid, SIGKILL) }
+        // Cancelling the task (Esc, a click on the toast) kills the tool; its partial output is in a work folder
+        // that the caller deletes.
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                process.standardInput = FileHandle.nullDevice
+                if let environment { process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 } }
+                process.standardError = stderrHandle
+                if let pipe, let lines {
+                    process.standardOutput = pipe
+                    pipe.fileHandleForReading.readabilityHandler = { handle in
+                        let data = handle.availableData
+                        if data.isEmpty {
+                            handle.readabilityHandler = nil
+                            stdoutDone.signal()
+                        } else {
+                            lines.feed(data)
                         }
                     }
+                } else {
+                    process.standardOutput = captureStdout ? stdoutHandle : FileHandle.nullDevice
                 }
-            } catch {
-                try? stderrHandle.close()
-                try? stdoutHandle.close()
-                continuation.resume(throwing: error)
+                process.terminationHandler = { finished in
+                    if let pipe {
+                        // The last lines (ffmpeg's final progress block) may still be on their way through the pipe:
+                        // wait for the reader to reach the end, briefly (a grandchild could hold the pipe open).
+                        _ = stdoutDone.wait(timeout: .now() + 1)
+                        pipe.fileHandleForReading.readabilityHandler = nil
+                    }
+                    try? stderrHandle.close()
+                    try? stdoutHandle.close()
+                    if state.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else if state.hasTimedOut {
+                        continuation.resume(throwing: ConversionError.timedOut(tool: name, seconds: timeout ?? 0))
+                    } else if finished.terminationReason == .uncaughtSignal {
+                        continuation.resume(throwing: ConversionError.crashed(tool: name, signal: finished.terminationStatus))
+                    } else if finished.terminationStatus == 0 {
+                        continuation.resume()
+                    } else {
+                        let output = (try? String(contentsOf: stderrLog, encoding: .utf8)) ?? ""
+                        let tail = output.split(separator: "\n").suffix(3).joined(separator: " ")
+                        continuation.resume(throwing: ConversionError.toolFailed(tool: name, message: tail))
+                    }
+                }
+                do {
+                    guard state.attach(process) else { throw CancellationError() }
+                    try process.run()
+                    // Cancelled between `attach` and `run`: `cancel()` found nothing running to stop.
+                    if state.isCancelled { RunState.stop(process) }
+                    if let timeout {
+                        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                            if process.isRunning { state.timeOut() }
+                        }
+                    }
+                } catch {
+                    pipe?.fileHandleForReading.readabilityHandler = nil
+                    try? stderrHandle.close()
+                    try? stdoutHandle.close()
+                    continuation.resume(throwing: error)
+                }
             }
+        } onCancel: {
+            state.cancel()
         }
         return captureStdout ? ((try? String(contentsOf: stdoutLog, encoding: .utf8)) ?? "") : ""
     }

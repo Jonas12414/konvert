@@ -20,12 +20,15 @@ final class AppModel {
         didSet { monitor.isEnabled = isEnabled }
     }
     private(set) var recent: [RecentConversion] = []
+    /// Drops still converting (each may hold several files). Esc, the toast and the menu cancel them.
+    private(set) var runningJobs = 0
 
     @ObservationIgnored private let engine = ConversionEngine.shared
     @ObservationIgnored private let registry = ToolRegistry.shared
     @ObservationIgnored private let monitor = DragMonitor()
     @ObservationIgnored private let wheel = WheelController()
     @ObservationIgnored private let toast = ToastController()
+    @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
 
     private static let maxParallel = 4
 
@@ -36,73 +39,146 @@ final class AppModel {
         monitor.onPromiseDrag = { [weak self] types, mode, point in
             self?.presentWheel(forPromised: types, mode: mode, at: point)
         }
+        wheel.onIgnoredDrop = { [weak self] in
+            self?.toast.show("Too quick: rest on a slice for a moment, then let go", style: .info)
+        }
+        EscapeKey.shared.onPress = { [weak self] in
+            Log.convert.notice("Esc pressed")
+            self?.cancelAll()
+        }
         monitor.start()
     }
 
-    /// ⇧ shows the formats, ⇧⌥ the tools. Pressing ⌥ while the format wheel is up switches to the tools.
+    // MARK: wheels
+
+    /// The gesture shows the formats, plus ⌥ the tools. Pressing ⌥ while the format wheel is up switches to the tools.
     private func presentWheel(for urls: [URL], mode: WheelMode, at point: NSPoint) {
-        let tools = { [weak self] in self?.toolWheel(self?.registry.tools(for: urls) ?? [], count: urls.count) }
-        let content = mode == .tools ? tools() : formatWheel(engine.formats(for: urls), count: urls.count)
+        let types = urls.compactMap(ConversionEngine.contentType(of:))
+        let tools = { [weak self] in
+            self?.toolWheel(self?.registry.tools(for: urls) ?? [], count: urls.count, probing: urls)
+        }
+        let content = mode == .tools ? tools()
+            : formatWheel(engine.formats(for: urls), types: types, count: urls.count, probing: urls)
         Log.drag.notice("\(mode.rawValue, privacy: .public) wheel: \(content?.labels.joined(separator: " | ") ?? "(none)", privacy: .public)")
         guard let content else { return }
         wheel.show(content, at: point, upgrade: mode == .tools ? nil : tools)
     }
 
-    /// Photos, Mail, Safari: the files don't exist yet, so the wheel is built from the promised types.
+    /// Photos, Mail, Safari: the files don't exist yet, so the wheel is built from the promised types (no probe).
     private func presentWheel(forPromised types: [UTType], mode: WheelMode, at point: NSPoint) {
-        let tools = { [weak self] in self?.toolWheel(self?.registry.tools(forTypes: types) ?? [], count: types.count) }
-        let content = mode == .tools ? tools() : formatWheel(engine.formats(forTypes: types), count: types.count)
+        let tools = { [weak self] in
+            self?.toolWheel(self?.registry.tools(forTypes: types) ?? [], count: types.count, probing: nil)
+        }
+        let content = mode == .tools ? tools()
+            : formatWheel(engine.formats(forTypes: types), types: types, count: types.count, probing: nil)
         Log.drag.notice("promise \(mode.rawValue, privacy: .public) wheel: \(content?.labels.joined(separator: " | ") ?? "(none)", privacy: .public)")
         guard let content else { return }
         wheel.show(content, at: point, upgrade: mode == .tools ? nil : tools)
     }
 
-    private func formatWheel(_ formats: [Format], count: Int) -> WheelContent? {
-        let formats = Array(formats.prefix(WheelView.maxSlices))
+    /// - Parameter urls: files to probe for slices they can't use (a silent video → no MP3); nil for promised files.
+    private func formatWheel(_ formats: [Format], types: [UTType], count: Int, probing urls: [URL]?) -> WheelContent? {
+        let formats = Array(Prefs.wheelFilter.visible(formats, for: types).prefix(WheelLayout.maxSlices))
         guard !formats.isEmpty else { return nil }
+        let engine = engine
         return WheelContent(
             labels: formats.map(\.name),
             caption: count == 1 ? "1 file" : "\(count) files",
             onDrop: { [weak self] index, urls in self?.convert(urls, to: formats[index]) },
-            onPromiseDrop: { [weak self] index, receivers in self?.receive(receivers, as: formats[index]) })
+            onPromiseDrop: { [weak self] index, receivers in self?.receive(receivers, as: formats[index]) },
+            probe: urls.map { urls in
+                { @Sendable in
+                    let unavailable = await engine.unavailableFormats(for: urls)
+                    return Dictionary(uniqueKeysWithValues: formats.indices.compactMap { index in
+                        unavailable[formats[index]].map { (index, $0) }
+                    })
+                }
+            })
     }
 
-    private func toolWheel(_ tools: [any Tool], count: Int) -> WheelContent? {
-        let tools = Array(tools.prefix(WheelView.maxSlices))
+    private func toolWheel(_ tools: [any Tool], count: Int, probing urls: [URL]?) -> WheelContent? {
+        let tools = Array(tools.prefix(WheelLayout.maxSlices))
         guard !tools.isEmpty else { return nil }
+        let registry = registry
+        let ids = tools.map(\.id)
         return WheelContent(
             labels: tools.map(\.name),
             caption: count == 1 ? "Tools · 1 file" : "Tools · \(count) files",
             onDrop: { [weak self] index, urls in self?.run(tools[index], on: urls) },
-            onPromiseDrop: { [weak self] index, receivers in self?.receive(receivers, tool: tools[index]) })
+            onPromiseDrop: { [weak self] index, receivers in self?.receive(receivers, tool: tools[index]) },
+            probe: urls.map { urls in
+                { @Sendable in
+                    let unavailable = await registry.unavailableTools(for: urls)
+                    return Dictionary(uniqueKeysWithValues: ids.indices.compactMap { index in
+                        unavailable[ids[index]].map { (index, $0) }
+                    })
+                }
+            })
     }
+
+    // MARK: jobs
+
+    /// Runs one drop's work as a job that Esc, a click on the toast or the menu can cancel. Cancelling kills the
+    /// running ffmpeg / konvert-cli / LibreOffice and deletes their work folders; finished files stay.
+    private func startJob(_ work: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        jobs[id] = Task { [weak self] in
+            await work()
+            self?.jobs[id] = nil
+            self?.jobsChanged()
+        }
+        jobsChanged()
+    }
+
+    private func jobsChanged() {
+        runningJobs = jobs.count
+        if !jobs.isEmpty, Prefs.escapeCancels {
+            EscapeKey.shared.register()
+        } else {
+            EscapeKey.shared.unregister()
+        }
+    }
+
+    func cancelAll() {
+        guard !jobs.isEmpty else { return }
+        Log.convert.notice("cancelling \(self.jobs.count) running job(s)")
+        for job in jobs.values { job.cancel() }
+        toast.show("Cancelling…", style: .working)
+    }
+
+    private func showWorking(_ text: String) {
+        toast.show(text, style: .working) { [weak self] in self?.cancelAll() }
+    }
+
+    // MARK: drops
 
     /// Runs during the drop: the source app only hands its files over while the drop is performed.
     /// They land in a private temp folder, are converted into ~/Downloads, and the temp copies are deleted.
     private func receive(_ receivers: [NSFilePromiseReceiver], as format: Format) {
         guard let drop = promisedDrop(receivers, label: format.id) else { return }
-        let options = conversionOptions(reportingProgress: drop.promisedCount == 1 || format == .combinedPDF)
-        let engine = engine, toast = toast
-        Task {
+        let options = conversionOptions(quality: Prefs.quality(for: format),
+                                        reportingProgress: drop.promisedCount == 1 || format == .combinedPDF)
+        let engine = engine
+        startJob { [weak self] in
             let result = await drop.run(to: format, into: PromisedDrop.downloadsFolder, engine: engine, options: options,
-                                        maxParallel: Self.maxParallel) { received in
-                await toast.show(Self.workingLabel(received, format), style: .working)
+                                        maxParallel: Self.maxParallel) { [weak self] received in
+                await self?.showWorking(Self.workingLabel(received, format))
             }
-            finish(result, label: format.name, place: "Downloads")
+            self?.finish(result, label: format.name, place: "Downloads")
         }
     }
 
     /// The same for a tool: results go to ~/Downloads (Read QR only copies text).
     private func receive(_ receivers: [NSFilePromiseReceiver], tool: any Tool) {
         guard let drop = promisedDrop(receivers, label: tool.id) else { return }
-        let options = conversionOptions(reportingProgress: drop.promisedCount == 1)
-        let registry = registry, toast = toast
-        Task {
+        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: drop.promisedCount == 1)
+        let registry = registry
+        startJob { [weak self] in
             let result = await drop.run(tool, registry: registry, into: PromisedDrop.downloadsFolder, options: options,
-                                        maxParallel: Self.maxParallel) { received in
-                await toast.show(Self.workingLabel(received, tool), style: .working)
+                                        maxParallel: Self.maxParallel) { [weak self] received in
+                await self?.showWorking(Self.workingLabel(received, tool))
             }
-            finish(result, label: tool.name, place: "Downloads")
+            self?.finish(result, label: tool.name, place: "Downloads")
         }
     }
 
@@ -117,7 +193,7 @@ final class AppModel {
         }
         let count = drop.promisedCount
         Log.convert.notice("receiving \(count) promised file(s) for \(label, privacy: .public)")
-        toast.show(count == 1 ? "Getting the file…" : "Getting \(count) files…", style: .working)
+        showWorking(count == 1 ? "Getting the file…" : "Getting \(count) files…")
         return drop
     }
 
@@ -125,20 +201,23 @@ final class AppModel {
         let engine = engine
         let pending = urls.filter { !engine.isAlready($0, format) }
         guard !pending.isEmpty else { return }
-        toast.show(Self.workingLabel(pending.count, format), style: .working)
-        let options = conversionOptions(reportingProgress: pending.count == 1 || format == .combinedPDF)
-        Task {
-            finish(await engine.convertAll(pending, to: format, options: options, maxParallel: Self.maxParallel), label: format.name)
+        showWorking(Self.workingLabel(pending.count, format))
+        let options = conversionOptions(quality: Prefs.quality(for: format),
+                                        reportingProgress: pending.count == 1 || format == .combinedPDF)
+        startJob { [weak self] in
+            let result = await engine.convertAll(pending, to: format, options: options, maxParallel: Self.maxParallel)
+            self?.finish(result, label: format.name)
         }
     }
 
     func run(_ tool: any Tool, on urls: [URL]) {
         guard !urls.isEmpty else { return }
-        toast.show(Self.workingLabel(urls.count, tool), style: .working)
-        let options = conversionOptions(reportingProgress: urls.count == 1)
+        showWorking(Self.workingLabel(urls.count, tool))
+        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1)
         let registry = registry
-        Task {
-            finish(await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel), label: tool.name)
+        startJob { [weak self] in
+            let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
+            self?.finish(result, label: tool.name)
         }
     }
 
@@ -152,13 +231,15 @@ final class AppModel {
     }
 
     /// Only a single conversion (or a combine) reports a meaningful percentage.
-    private func conversionOptions(reportingProgress: Bool) -> ConversionOptions {
+    private func conversionOptions(quality: Double, reportingProgress: Bool) -> ConversionOptions {
         let toast = toast
         let report: @Sendable (Double) -> Void = { value in
             Task { @MainActor in toast.progress(value) }
         }
-        return ConversionOptions(quality: Prefs.quality, progress: reportingProgress ? report : nil)
+        return ConversionOptions(quality: quality, progress: reportingProgress ? report : nil)
     }
+
+    // MARK: results
 
     /// - Parameters:
     ///   - label: the format or tool, for "3 files → JPG".
@@ -167,8 +248,10 @@ final class AppModel {
         let (outputs, errors) = (result.outputs, result.errors)
         for error in errors { Log.convert.error("\(error, privacy: .public)") }
         for skip in result.skipped { Log.convert.notice("skipped: \(skip, privacy: .public)") }
+        if result.cancelled > 0 { Log.convert.notice("cancelled: \(result.cancelled) file(s), \(outputs.count) done") }
         recent.insert(contentsOf: outputs.map { RecentConversion(output: $0, place: place) }, at: 0)
         recent = Array(recent.prefix(20))
+        let reveal: (() -> Void)? = outputs.isEmpty ? nil : { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
 
         // Read QR: the text goes to the clipboard.
         if !result.texts.isEmpty {
@@ -176,9 +259,13 @@ final class AppModel {
             NSPasteboard.general.setString(result.texts.joined(separator: "\n"), forType: .string)
         }
         let succeeded = outputs.count + result.texts.count
+        if result.cancelled > 0 {
+            toast.show(succeeded == 0 ? "Cancelled" : "Cancelled · \(succeeded) done", style: .info, onClick: reveal)
+            return
+        }
         if let error = errors.first {
             let prefix = succeeded == 0 ? "" : "\(succeeded) done, \(errors.count) failed: "
-            toast.show(prefix + error, style: .failed)
+            toast.show(prefix + error, style: .failed, onClick: reveal)
             NSSound.beep()
             return
         }
@@ -197,8 +284,9 @@ final class AppModel {
         }
         var done = outputs.count == 1 ? outputs[0].lastPathComponent : "\(outputs.count) files → \(label)"
         if let place { done += outputs.count == 1 ? " → \(place)" : " in \(place)" }
+        done += " · " + FileSize.formatted(FileSize.total(of: outputs))
         if !result.skipped.isEmpty { done += " (\(result.skipped.count) skipped: nothing to gain)" }
-        toast.show(done, style: .done)
+        toast.show(done, style: .done, onClick: reveal)
         if Prefs.playSound { NSSound(named: "Pop")?.play() }
         if Prefs.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
     }

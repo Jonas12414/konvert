@@ -38,7 +38,13 @@ import Testing
 
     @Test func toolRunKillsAHangingProcessAndThrowsTimedOut() async throws {
         let start = Date()
-        await #expect(throws: ConversionError.self) { try await Tools.run("sleep", ["30"], timeout: 1) }
+        // /bin/sleep: `Tools` doesn't search /bin, and a missing tool would throw a ConversionError too.
+        do {
+            try await Tools.run("/bin/sleep", ["30"], timeout: 1)
+            Issue.record("expected a timeout")
+        } catch {
+            #expect(error.localizedDescription == "/bin/sleep timed out after 1 s")
+        }
         #expect(Date().timeIntervalSince(start) < 8)
     }
 

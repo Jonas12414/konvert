@@ -33,6 +33,8 @@ public final class PromisedDrop: Sendable {
         var files: [URL] = []
         var errors: [String] = []
         var timedOut = false
+        /// The drop was cancelled (Esc, a click on the toast) while waiting for the files.
+        var cancelled = false
         var closed = false
         var waiter: CheckedContinuation<Void, Never>?
 
@@ -130,6 +132,7 @@ public final class PromisedDrop: Sendable {
     ) async -> BatchResult {
         defer { discard() }
         let received = await collect(timeout: timeout)
+        guard !Task.isCancelled else { return BatchResult(cancelled: promisedCount) }
         var result = BatchResult(errors: received.errors)
         guard !received.files.isEmpty else { return result }
         await onReceived?(received.files.count)
@@ -161,20 +164,27 @@ public final class PromisedDrop: Sendable {
                 return deliveries.takeWaiter()
             }?.resume()
         }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let ready = state.withLock { deliveries -> Bool in
-                if deliveries.isComplete || deliveries.timedOut { return true }
-                deliveries.waiter = continuation
-                return false
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let ready = state.withLock { deliveries -> Bool in
+                    if deliveries.isComplete || deliveries.timedOut || deliveries.cancelled { return true }
+                    deliveries.waiter = continuation
+                    return false
+                }
+                if ready { continuation.resume() }
             }
-            if ready { continuation.resume() }
+        } onCancel: {
+            state.withLock { deliveries -> CheckedContinuation<Void, Never>? in
+                deliveries.cancelled = true
+                return deliveries.takeWaiter()
+            }?.resume()
         }
         timer.cancel()
         return state.withLock { deliveries in
             deliveries.closed = true
             var errors = deliveries.errors
             let missing = deliveries.expected - deliveries.files.count - deliveries.errors.count
-            if missing > 0 {
+            if missing > 0, !deliveries.cancelled {
                 errors.append(deliveries.expected == 1 ? "The dragged file didn't arrive in time"
                     : "\(missing) of \(deliveries.expected) dragged files didn't arrive in time")
             }
