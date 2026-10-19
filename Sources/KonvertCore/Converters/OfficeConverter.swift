@@ -4,8 +4,14 @@ import UniformTypeIdentifiers
 /// PowerPoint / Excel / OpenDocument decks and sheets via LibreOffice, only when it is installed.
 /// Without `/Applications/LibreOffice.app` the converter offers nothing, so no slices and no errors.
 /// Outputs: PDF (all), CSV (sheets; first sheet only, as LibreOffice does), PNG per slide (decks, via PDF).
+/// Word/ODT → PDF also runs here, called by `DocumentConverter`, which keeps its text layout as the fallback.
 public struct OfficeConverter: Converter {
-    public static let sofficeDefaultPath = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+    /// `KONVERT_SOFFICE` overrides the path, e.g. `open --env KONVERT_SOFFICE=/missing build/Konvert.app` shows
+    /// the app as if LibreOffice weren't installed. Child `konvert-cli` processes inherit the variable.
+    public static let sofficeDefaultPath: String = {
+        if let override = ProcessInfo.processInfo.environment["KONVERT_SOFFICE"], !override.isEmpty { return override }
+        return "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+    }()
     public static let defaultTimeout: TimeInterval = 120
 
     public let sofficePath: String

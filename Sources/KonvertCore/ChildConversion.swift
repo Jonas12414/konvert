@@ -28,6 +28,13 @@ public extension ConversionEngine {
         return type.conforms(to: .pdf) || DocumentConverter.source(for: type) != nil
     }
 
+    /// Word/ODT → PDF runs LibreOffice inside the child with its own timeout; the child gets that on top of
+    /// `base`, so it can still fall back to the text layout (and clean up soffice) before it's killed.
+    static func isolationTimeout(for input: URL, to format: Format, base: TimeInterval) -> TimeInterval {
+        guard let type = contentType(of: input), DocumentConverter().usesLibreOffice(for: type, to: format) else { return base }
+        return base + OfficeConverter.defaultTimeout
+    }
+
     /// Like `convert`, but runs document/PDF conversions in a `konvert-cli` child process that is killed
     /// after `timeout`. Falls back to in-process only when the helper isn't found (plain `swift run`).
     /// - Parameter tool: helper name or absolute path (tests pass a fake converter).
@@ -45,7 +52,8 @@ public extension ConversionEngine {
         }
         var args = ["convert", input.path, "--to", format.id, "--quality", String(options.quality), "--json"]
         if let directory { args += ["--out", directory.path] }
-        return try await runChild(args, tool: tool, timeout: timeout, label: input.lastPathComponent)
+        return try await runChild(args, tool: tool, timeout: Self.isolationTimeout(for: input, to: format, base: timeout),
+                                  label: input.lastPathComponent)
     }
 
     /// `combineToPDF` with the same isolation when any input is a document or PDF.
@@ -62,7 +70,8 @@ public extension ConversionEngine {
         var args = ["combine"] + inputs.map(\.path) + ["--quality", String(options.quality), "--json"]
         if let directory { args += ["--out", directory.path] }
         // The timeout scales with the number of inputs: each may legitimately take a while.
-        return try await runChild(args, tool: tool, timeout: timeout * Double(max(1, inputs.count)),
+        let budget = inputs.reduce(0) { $0 + Self.isolationTimeout(for: $1, to: .pdf, base: timeout) }
+        return try await runChild(args, tool: tool, timeout: budget,
                                   label: inputs.count == 1 ? inputs[0].lastPathComponent : "\(inputs.count) files")
     }
 
