@@ -9,14 +9,17 @@ struct WheelContent {
     var onDrop: (Int, [URL]) -> Void
     /// Photos, Mail and Safari drop file promises instead of URLs. Called during the drop.
     var onPromiseDrop: (Int, [NSFilePromiseReceiver]) -> Void
+    /// Slices these files can't use, by index, with the reason ("no audio track"). Runs in the background once the
+    /// wheel is visible (ffprobe, cached); the slices grey out when it answers.
+    var probe: (@Sendable () async -> [Int: String])?
 }
 
 /// Shows the wheel centred on the cursor and hides it when the drag ends.
 @MainActor
 final class WheelController {
-    private lazy var view = WheelView(frame: NSRect(x: 0, y: 0, width: WheelView.diameter, height: WheelView.diameter))
+    private lazy var view = WheelView(frame: .zero)
     private lazy var panel: NSPanel = {
-        let panel = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -30,21 +33,21 @@ final class WheelController {
     private var releaseTimer: Timer?
     /// The tools wheel for this drag, offered when ⌥ is pressed after the format wheel appeared.
     private var upgrade: (() -> WheelContent?)?
+    /// Bumped whenever the slices change, so a late probe answer can't grey out another wheel's slices.
+    private var generation = 0
+    private var probeTask: Task<Void, Never>?
+    /// A drop on a slice that hadn't armed yet (released within the dwell): nothing happens, so say why.
+    var onIgnoredDrop: (() -> Void)? {
+        get { view.onIgnoredDrop }
+        set { view.onIgnoredDrop = newValue }
+    }
 
     /// - Parameter upgrade: switches to the tools wheel once ⌥ goes down during the drag. One way only:
     ///   letting go of the keys before the drop must not swap the slices under the cursor.
     func show(_ content: WheelContent, at point: NSPoint, upgrade: (() -> WheelContent?)? = nil) {
         configure(content)
         self.upgrade = upgrade
-
-        let side = WheelView.diameter
-        var origin = NSPoint(x: point.x - side / 2, y: point.y - side / 2)
-        if let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) {
-            let frame = screen.frame
-            origin.x = min(max(origin.x, frame.minX), frame.maxX - side)
-            origin.y = min(max(origin.y, frame.minY), frame.maxY - side)
-        }
-        panel.setFrameOrigin(origin)
+        place(centeredAt: point)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -58,11 +61,33 @@ final class WheelController {
         releaseTimer?.invalidate()
         releaseTimer = nil
         upgrade = nil
+        probeTask?.cancel()
+        generation += 1
         panel.orderOut(nil)
     }
 
+    /// The view is the drawn wheel plus a margin that still counts as a hit. Near a screen edge the drawn wheel is
+    /// kept on screen; the margin may hang over the edge.
+    private func place(centeredAt point: NSPoint) {
+        let side = view.layout.diameter
+        let radius = view.layout.outerRadius
+        var center = point
+        if let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) {
+            let frame = screen.frame
+            center.x = min(max(center.x, frame.minX + radius), frame.maxX - radius)
+            center.y = min(max(center.y, frame.minY + radius), frame.maxY - radius)
+        }
+        panel.setFrame(NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side), display: true)
+    }
+
     private func configure(_ content: WheelContent) {
+        generation += 1
+        let token = generation
+        let oldSide = view.layout.diameter
         view.configure(labels: content.labels, caption: content.caption)
+        if panel.isVisible, view.layout.diameter != oldSide {
+            place(centeredAt: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+        }
         view.onDrop = { [weak self] index, urls in
             self?.hide()
             content.onDrop(index, urls)
@@ -70,6 +95,16 @@ final class WheelController {
         view.onPromiseDrop = { [weak self] index, receivers in
             self?.hide()
             content.onPromiseDrop(index, receivers)
+        }
+        probeTask?.cancel()
+        guard let probe = content.probe else { return }
+        let labels = content.labels
+        probeTask = Task { [weak self] in
+            let unavailable = await probe()
+            guard let self, !Task.isCancelled, self.generation == token, !unavailable.isEmpty else { return }
+            let summary = unavailable.keys.sorted().map { "\(labels[$0]) (\(unavailable[$0] ?? ""))" }.joined(separator: ", ")
+            Log.drag.notice("greyed out: \(summary, privacy: .public)")
+            self.view.setUnavailable(unavailable)
         }
     }
 
@@ -98,26 +133,23 @@ final class WheelController {
     }
 }
 
-/// Ring of slices (formats or tools) around a cancel hole. Each slice is a drop target.
+/// One or two rings of slices (formats or tools) around a cancel hole; geometry from `WheelLayout`. The whole view
+/// is the drop target, so a drop a little outside the drawn wheel still counts. A slice only becomes the drop target
+/// once the cursor rested on it for a moment (`SliceArming`); greyed-out slices never do.
 final class WheelView: NSView {
-    static let diameter: CGFloat = 340
-    static let maxSlices = 12
-    private let innerRadius: CGFloat = 52
-    private let outerRadius: CGFloat = 158
+    private(set) var layout = WheelLayout(sliceCount: 0)
 
     var onDrop: ((Int, [URL]) -> Void)?
     var onPromiseDrop: ((Int, [NSFilePromiseReceiver]) -> Void)?
+    var onIgnoredDrop: (() -> Void)?
     private var labels: [String] = []
     private var caption = ""
-    private var hovered: Int? {
-        didSet {
-            guard hovered != oldValue else { return }
-            needsDisplay = true
-            if hovered != nil {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-        }
-    }
+    /// Greyed-out slices and why.
+    private var unavailable: [Int: String] = [:]
+    private var arming = SliceArming()
+    /// The slice under the cursor, armed or not (for the centre text).
+    private var hovered: Int?
+    private var armTimer: Timer?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -127,31 +159,66 @@ final class WheelView: NSView {
     required init?(coder: NSCoder) { fatalError("WheelView is code-only") }
 
     func configure(labels: [String], caption: String) {
-        self.labels = labels
+        self.labels = Array(labels.prefix(WheelLayout.maxSlices))
         self.caption = caption
+        layout = WheelLayout(sliceCount: self.labels.count)
+        unavailable = [:]
+        arming.reset()
         hovered = nil
+        armTimer?.invalidate()
         needsDisplay = true
     }
 
-    // MARK: geometry — slice 0 is centred at 12 o'clock, then clockwise
+    func setUnavailable(_ unavailable: [Int: String]) {
+        self.unavailable = unavailable
+        updateHover(hovered) // disarms a slice that just got greyed out
+    }
 
-    private var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
-    private var step: CGFloat { 2 * .pi / CGFloat(max(labels.count, 1)) }
-    private func midAngle(_ index: Int) -> CGFloat { .pi / 2 - CGFloat(index) * step }
+    /// For `UISnapshot`: the cursor rests on `slice` (armed unless greyed out), then moved on to `pending`.
+    func simulateHover(_ slice: Int?, then pending: Int? = nil) {
+        arming.update(hovering: slice, enabled: slice.map { unavailable[$0] == nil } ?? true, at: 0)
+        arming.update(hovering: slice, enabled: slice.map { unavailable[$0] == nil } ?? true, at: 1)
+        hovered = slice
+        if let pending {
+            arming.update(hovering: pending, at: 1.01)
+            hovered = pending
+        }
+        needsDisplay = true
+    }
+
+    // MARK: hover and arming
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private func slice(at point: CGPoint) -> Int? {
-        let dx = point.x - center.x, dy = point.y - center.y
-        let radius = hypot(dx, dy)
-        guard !labels.isEmpty, radius >= innerRadius, radius <= outerRadius + 30 else { return nil }
-        var angle = (.pi / 2 - atan2(dy, dx) + step / 2).truncatingRemainder(dividingBy: 2 * .pi)
-        if angle < 0 { angle += 2 * .pi }
-        return Int(angle / step) % labels.count
+        layout.slice(at: CGPoint(x: point.x - bounds.midX, y: point.y - bounds.midY))
+    }
+
+    private func updateHover(_ slice: Int?) {
+        hovered = slice
+        let changed = arming.update(hovering: slice, enabled: slice.map { unavailable[$0] == nil } ?? true, at: now)
+        if changed, arming.armed != nil {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        armTimer?.invalidate()
+        armTimer = nil
+        if let armsAt = arming.armsAt {
+            // Arms while the cursor rests without moving, too.
+            armTimer = Timer.scheduledTimer(withTimeInterval: max(armsAt - now, 0) + 0.005, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.updateHover(self.hovered)
+                }
+            }
+        }
+        needsDisplay = true
     }
 
     // MARK: drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard !labels.isEmpty else { return }
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
 
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
@@ -160,36 +227,57 @@ final class WheelView: NSView {
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
         shadow.set()
         NSColor(calibratedWhite: 0.1, alpha: 0.94).setFill()
-        NSBezierPath(ovalIn: NSRect(x: center.x - outerRadius, y: center.y - outerRadius,
-                                    width: outerRadius * 2, height: outerRadius * 2)).fill()
+        let outer = layout.outerRadius
+        NSBezierPath(ovalIn: NSRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)).fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        let gap: CGFloat = labels.count > 1 ? 0.015 : 0
-        let labelRadius = (innerRadius + outerRadius) / 2 + 6
-        // Chord of one slice at the label radius: wider labels ("Strip metadata") wrap onto two lines.
-        let labelWidth = min(labels.count > 1 ? 2 * labelRadius * sin(step / 2) - 10 : .infinity, outerRadius - innerRadius)
-        for (index, label) in labels.enumerated() {
-            let mid = midAngle(index)
-            let path = sector(from: mid - step / 2 + gap, to: mid + step / 2 - gap)
-            (index == hovered ? NSColor.controlAccentColor : NSColor(calibratedWhite: 0.17, alpha: 1)).setFill()
-            path.fill()
+        for ring in layout.rings where !ring.slices.isEmpty {
+            let step = ring.step
+            let gap: CGFloat = ring.slices.count > 1 ? 0.015 : 0
+            let first = layout.labelCenter(of: ring.slices.lowerBound)
+            let labelRadius = hypot(first.x, first.y)
+            // Chord of one slice at the label radius: wider labels ("Strip metadata") wrap onto two lines.
+            let labelWidth = min(ring.slices.count > 1 ? 2 * labelRadius * sin(step / 2) - 10 : .infinity,
+                                 ring.outerRadius - ring.innerRadius)
+            let fontSize: CGFloat = layout.rings.count == 1 ? (labels.count > 9 ? 13 : 15)
+                : ring.slices.lowerBound == 0 ? 14 : (ring.slices.count > 10 ? 12 : 13)
+            for index in ring.slices {
+                let mid = layout.midAngle(of: index)
+                let isUnavailable = unavailable[index] != nil
+                let fill: NSColor = index == arming.armed ? .controlAccentColor
+                    : isUnavailable ? NSColor(calibratedWhite: 0.12, alpha: 1)
+                    : index == arming.pending ? NSColor(calibratedWhite: 0.26, alpha: 1)
+                    : NSColor(calibratedWhite: 0.17, alpha: 1)
+                fill.setFill()
+                sector(around: center, ring: ring, from: mid - step / 2 + gap, to: mid + step / 2 - gap).fill()
 
-            drawLabel(label, at: CGPoint(x: center.x + cos(mid) * labelRadius, y: center.y + sin(mid) * labelRadius),
-                      size: labels.count > 9 ? 13 : 15, weight: .semibold, alpha: index == hovered ? 1 : 0.9, maxWidth: labelWidth)
+                let offset = layout.labelCenter(of: index)
+                drawLabel(labels[index], at: CGPoint(x: center.x + offset.x, y: center.y + offset.y),
+                          size: fontSize, weight: .semibold,
+                          alpha: isUnavailable ? 0.3 : index == arming.armed ? 1 : 0.9, maxWidth: labelWidth)
+            }
         }
 
         NSColor(calibratedWhite: 0.07, alpha: 1).setFill()
-        let hole = innerRadius - 5
+        let hole = layout.holeRadius - 5
         NSBezierPath(ovalIn: NSRect(x: center.x - hole, y: center.y - hole, width: hole * 2, height: hole * 2)).fill()
-        let text = hovered.map { "→ \(labels[$0])" } ?? caption
-        drawLabel(text, at: center, size: 11, weight: .medium, alpha: 0.75, maxWidth: hole * 2 - 10)
+        drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.75, maxWidth: hole * 2 - 8)
     }
 
-    private func sector(from start: CGFloat, to end: CGFloat) -> NSBezierPath {
+    /// Why a hovered slice is greyed out, else where a drop goes now, else the caption.
+    private var centerText: String {
+        if let hovered, labels.indices.contains(hovered), let reason = unavailable[hovered] {
+            return "\(labels[hovered]): \(reason)"
+        }
+        if let armed = arming.armed, labels.indices.contains(armed) { return "→ \(labels[armed])" }
+        return caption
+    }
+
+    private func sector(around center: CGPoint, ring: WheelLayout.Ring, from start: CGFloat, to end: CGFloat) -> NSBezierPath {
         let degrees = { (radians: CGFloat) in radians * 180 / .pi }
         let path = NSBezierPath()
-        path.appendArc(withCenter: center, radius: outerRadius, startAngle: degrees(start), endAngle: degrees(end), clockwise: false)
-        path.appendArc(withCenter: center, radius: innerRadius, startAngle: degrees(end), endAngle: degrees(start), clockwise: true)
+        path.appendArc(withCenter: center, radius: ring.outerRadius, startAngle: degrees(start), endAngle: degrees(end), clockwise: false)
+        path.appendArc(withCenter: center, radius: ring.innerRadius, startAngle: degrees(end), endAngle: degrees(start), clockwise: true)
         path.close()
         return path
     }
@@ -221,28 +309,41 @@ final class WheelView: NSView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { track(sender) }
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { track(sender) }
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) { hovered = nil }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { updateHover(nil) }
 
+    /// The copy badge shows over any usable slice; whether the drop counts is decided at the drop (armed or not).
     private func track(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        hovered = slice(at: convert(sender.draggingLocation, from: nil))
-        return hovered == nil ? [] : .copy // the centre hole cancels
+        updateHover(slice(at: convert(sender.draggingLocation, from: nil)))
+        if arming.armed != nil { return .copy }
+        if let hovered, unavailable[hovered] == nil { return .copy }
+        return [] // the centre hole cancels, a greyed-out slice does nothing
     }
 
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { hovered != nil }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        updateHover(slice(at: convert(sender.draggingLocation, from: nil)))
+        if arming.armed == nil, let hovered, labels.indices.contains(hovered), unavailable[hovered] == nil {
+            Log.drag.notice("drop on \(self.labels[hovered], privacy: .public) before it armed: ignored")
+            onIgnoredDrop?()
+        }
+        return arming.armed != nil
+    }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let index = hovered, labels.indices.contains(index) else { return false }
+        guard let index = arming.armed, labels.indices.contains(index), unavailable[index] == nil else { return false }
+        if let hovered, hovered != index, labels.indices.contains(hovered) {
+            Log.drag.notice("drop slipped onto \(self.labels[hovered], privacy: .public); kept \(self.labels[index], privacy: .public)")
+        }
         let pasteboard = sender.draggingPasteboard
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        arming.reset()
+        armTimer?.invalidate()
         if urls.isEmpty {
             // File promises must be called in now, while the drop is being performed.
             let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver] ?? []
             guard !receivers.isEmpty else { return false }
-            hovered = nil
             onPromiseDrop?(index, receivers)
             return true
         }
-        hovered = nil
         onDrop?(index, urls)
         return true
     }

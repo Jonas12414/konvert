@@ -92,11 +92,7 @@ public struct OfficeConverter: Converter {
 
     /// soffice may leave `soffice.bin` running after the launcher is killed; match it by its private profile.
     private static func killLeftovers(profile: URL) {
-        let pkill = Process()
-        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-9", "-f", profile.path]
-        try? pkill.run()
-        pkill.waitUntilExit()
+        Tools.killProcesses(matching: profile.path)
     }
 }
 

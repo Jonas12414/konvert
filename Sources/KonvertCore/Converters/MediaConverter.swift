@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 /// Audio and video through ffmpeg. MOV ↔ MP4 is re-wrapped without re-encoding when the
 /// codecs allow it (instant, lossless); otherwise H.264 via VideoToolbox (hardware) + AAC.
 public struct MediaConverter: Converter {
-    public init() {}
 
     static let available = Tools.path("ffmpeg") != nil && Tools.path("ffprobe") != nil
     /// Longest stretch turned into a GIF; longer videos would make enormous files.
@@ -23,42 +22,31 @@ public struct MediaConverter: Converter {
         return outputs.filter { format in !(format.utType.map { type.conforms(to: $0) } ?? false) }
     }
 
-    /// A video without an audio stream can't become MP3/M4A/WAV. Probed once per file version
-    /// (path + mtime + size) with a short timeout; if ffprobe is slow or fails, nothing is hidden.
-    public func unavailableOutputs(for url: URL) -> Set<Format> {
+    public let probes: MediaProbeCache
+
+    public init(probes: MediaProbeCache = .shared) {
+        self.probes = probes
+    }
+
+    /// A video without sound can't become MP3/M4A/WAV, an audio-only MP4/MOV can't become a video or GIF.
+    /// Asks the probe cache (ffprobe, once per file version); unknown streams hide nothing.
+    public func unavailableOutputs(for url: URL) async -> [Format: String] {
         guard Self.available, let type = ConversionEngine.contentType(of: url),
-              type.conforms(to: .movie) || type.conforms(to: .video) else { return [] }
-        return Self.hasAudioStream(url) == false ? [.mp3, .m4a, .wav] : []
+              type.conforms(to: .movie) || type.conforms(to: .video),
+              let streams = await probes.streams(for: url) else { return [:] }
+        let offered = Set(outputs(for: type))
+        return Self.impossible(with: streams).filter { offered.contains($0.key) }
     }
 
-    private static let audioCache = AudioCache()
-    private final class AudioCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var values: [String: Bool] = [:]
-        func get(_ key: String) -> Bool? { lock.lock(); defer { lock.unlock() }; return values[key] }
-        func set(_ key: String, _ value: Bool) { lock.lock(); values[key] = value; lock.unlock() }
-    }
-
-    /// nil = unknown (probe missing, failed or timed out).
-    static func hasAudioStream(_ url: URL, timeout: TimeInterval = 1.5) -> Bool? {
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let key = "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? 0)"
-        if let cached = audioCache.get(key) { return cached }
-        guard let ffprobe = Tools.path("ffprobe") else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: ffprobe)
-        process.arguments = ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", url.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-        do { try process.run() } catch { return nil }
-        guard done.wait(timeout: .now() + timeout) == .success else { process.terminate(); return nil }
-        guard process.terminationStatus == 0 else { return nil }
-        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let result = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        audioCache.set(key, result)
+    /// Outputs a file with these streams can't become, with the reason shown on the greyed-out slice.
+    static func impossible(with streams: MediaStreams) -> [Format: String] {
+        var result: [Format: String] = [:]
+        if !streams.hasAudio {
+            for format in [Format.mp3, .m4a, .wav, .aiff, .flac] { result[format] = "no audio track" }
+        }
+        if !streams.hasVideo {
+            for format in [Format.mp4, .mov, .gif] { result[format] = "no video track" }
+        }
         return result
     }
 
@@ -130,12 +118,12 @@ struct Probe: Sendable {
 
     var is10Bit: Bool { pixelFormat.map { $0.contains("10") || $0.contains("p010") } ?? false }
 
-    static func inspect(_ url: URL) async throws -> Probe {
+    static func inspect(_ url: URL, timeout: TimeInterval? = nil) async throws -> Probe {
         let json = try await Tools.capture("ffprobe", [
             "-v", "error", "-show_entries",
             "format=duration,bit_rate:stream=codec_type,codec_name,disposition,width,height,bit_rate,avg_frame_rate,r_frame_rate,pix_fmt:stream_side_data=rotation",
             "-of", "json", url.path,
-        ])
+        ], timeout: timeout)
         struct Output: Decodable {
             struct Stream: Decodable {
                 struct Disposition: Decodable { let attached_pic: Int? }

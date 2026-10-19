@@ -2,15 +2,8 @@ import AppKit
 import KonvertCore
 import UniformTypeIdentifiers
 
-/// Which wheel a drag asks for: ⇧ converts, ⇧⌥ shows the tools.
-enum WheelMode: String {
-    case formats, tools
-
-    static var current: WheelMode { NSEvent.modifierFlags.contains(.option) ? .tools : .formats }
-}
-
-/// Watches system-wide mouse drags and fires once per drag when files are being
-/// dragged with Shift held. Mouse monitors need no Accessibility permission.
+/// Watches system-wide mouse drags and fires once per drag when files are being dragged with the gesture's keys
+/// held (⇧ or ⇧⌃, Settings; plus ⌥ for the tools). Mouse monitors need no Accessibility permission.
 @MainActor
 final class DragMonitor {
     var isEnabled = true
@@ -43,24 +36,23 @@ final class DragMonitor {
 
     private func mouseDragged() {
         guard isEnabled, !firedForCurrentDrag,
-              NSEvent.modifierFlags.contains(.shift),
+              let mode = Prefs.gestureModifier.mode(for: ModifierKeys(NSEvent.modifierFlags)),
               // A new drag session rewrites the drag pasteboard; same count = not a file drag.
               dragPasteboard.changeCount != changeCountAtMouseDown
         else { return }
-        let mode = WheelMode.current
         let urls = dragPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else {
             firedForCurrentDrag = true
             let promised = FilePromise.contentTypes(on: dragPasteboard)
             guard !promised.isEmpty else {
-                Log.drag.notice("shift-drag without file URLs (types: \(self.dragPasteboard.types?.map(\.rawValue) ?? [], privacy: .public); promised: \(FilePromise.promisedTypes(on: self.dragPasteboard), privacy: .public))")
+                Log.drag.notice("gesture drag without file URLs (types: \(self.dragPasteboard.types?.map(\.rawValue) ?? [], privacy: .public); promised: \(FilePromise.promisedTypes(on: self.dragPasteboard), privacy: .public))")
                 return
             }
-            Log.drag.notice("shift-drag (\(mode.rawValue, privacy: .public)) with \(promised.count) promised file(s): \(promised.map(\.identifier).joined(separator: " "), privacy: .public)")
+            Log.drag.notice("gesture drag (\(mode.rawValue, privacy: .public)) with \(promised.count) promised file(s): \(promised.map(\.identifier).joined(separator: " "), privacy: .public)")
             onPromiseDrag?(promised, mode, NSEvent.mouseLocation)
             return
         }
-        Log.drag.notice("shift-drag (\(mode.rawValue, privacy: .public)) with \(urls.count) file(s)")
+        Log.drag.notice("gesture drag (\(mode.rawValue, privacy: .public)) with \(urls.count) file(s)")
         firedForCurrentDrag = true
         onFileDrag?(urls, mode, NSEvent.mouseLocation)
     }

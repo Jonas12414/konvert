@@ -31,7 +31,10 @@ ships without module files here.
   `Converters/DocumentConverter` (AppKit importers, SVG; Word/ODT → PDF via LibreOffice when installed, TextKit as fallback),
   `Converters/PDFConverter` (pages → images, text,
   smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout; `KONVERT_SOFFICE=/missing` pretends it isn't installed), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
-  pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
+  pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables),
+  `MediaProbeCache` (has audio/video via ffprobe, cached per file version; greys out slices), `FileSize`.
+- `Wheel/`: UI-free wheel logic, unit-tested: `WheelLayout` (one or two rings, hit-testing), `SliceArming` (dwell before
+  a slice is the drop target), `GestureModifier` (⇧ or ⇧⌃, + ⌥ = tools), `WheelFilter` (formats hidden per kind).
 - `Tool.swift` + `FileTools/`: the ⇧⌥ tools. `Tool` protocol (`applies(to: ToolInput)` by type, so promised files get
   tools too; `run` → file or text), `ToolRegistry` (wheel order, `run` places `<name><nameSuffix>.<ext>` without
   overwriting, `runIsolated` puts PDFs in the `konvert-cli tool --json` child, `runAll` batches; "nothing to gain"
@@ -41,10 +44,11 @@ ships without module files here.
 - `ChildConversion.swift`: document/PDF conversions (AppKit/TextKit/PDFKit can hang or crash) run in the bundled
   `Contents/MacOS/konvert-cli` child via `Tools.run/capture(timeout:)`, 60 s, killed on timeout; toast
   "Couldn't convert X (took too long)". Images and media stay in-process. `convert|combine --json` is the child protocol.
-- `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount; ⌥ held at
-  drag start = tools), `Wheel.swift` (non-activating panel + `WheelView` drop targets showing `WheelContent` labels;
-  release detected by polling mouse buttons, the same poll switches formats → tools once ⌥ goes down),
-  `AppModel` (runs conversions, 4 in parallel), `Toast`, `Settings` (`Prefs` keys).
+- `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount; the
+  Settings gesture keys, ⌥ held at drag start = tools), `Wheel.swift` (non-activating panel + `WheelView`, which draws
+  `WheelLayout` and is the drop target; release detected by polling mouse buttons, the same poll switches formats →
+  tools once ⌥ goes down), `AppModel` (each drop is a cancellable job, 4 files in parallel), `Toast` (click: cancel /
+  reveal in Finder), `EscapeKey` (Esc hot key only while a job runs), `Settings` (`Prefs` keys). See docs/PLAN.md "T17e".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
