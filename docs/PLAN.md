@@ -79,6 +79,13 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   documents stay single-storage (blocks/tables can't be cut). Page cap `maxPages` = 5000 still applies. Tests: `tenMegabyteCSVToPDFFinishesWithinBudget`, `chunkedLayoutMatchesSingleStorageLayout`.
 - Text blocks without an explicit width draw no background, so always set 100 %.
 - Fidelity = TextEdit/Preview level. Word's exact pagination (its font metrics, spacing) isn't reproduced.
+- **Word/ODT → PDF uses LibreOffice when it's installed** (T17i): `DocumentConverter` hands DOCX/DOC/ODT → PDF to
+  `OfficeConverter` and falls back to the TextKit layout when soffice is missing, fails or times out. RTF, HTML and
+  Markdown stay on TextKit. The isolated child gets `OfficeConverter.defaultTimeout` on top of its 60 s, so the
+  fallback still runs before the parent kills it. Synthetic 6-page report (image + 19-row table): LibreOffice 6 pages
+  with the image, TextKit 5 pages without it. `KONVERT_SOFFICE=/missing` pretends LibreOffice isn't installed (app:
+  `open --env KONVERT_SOFFICE=/missing build/Konvert.app`); Settings then shows the install hint. Konvert never
+  installs LibreOffice itself.
 - The HTML/webarchive importer runs WebKit, so it must run on the main thread (`MainActor.run`). Everything else runs in the background.
 
 ## Benchmark numbers (M-series, real files, 2026-10-18)

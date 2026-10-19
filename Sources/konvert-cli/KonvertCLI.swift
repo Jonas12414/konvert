@@ -1,5 +1,6 @@
 import Foundation
 import KonvertCore
+import PDFKit
 
 /// Headless access to the engine, for testing every conversion without the wheel.
 ///   konvert-cli formats <file>...
@@ -108,10 +109,13 @@ struct KonvertCLI {
                 let result = try await engine.convertIsolated(file, to: format, into: out, tool: tool, timeout: timeout,
                                                               forceIsolation: true)
                 let size = totalSize(of: result)
+                let pages = result.pathExtension.lowercased() == "pdf" ? PDFDocument(url: result)?.pageCount : nil
                 row["ok"] = true; row["ms"] = millis(since: start); row["bytes"] = size
+                if let pages { row["pages"] = pages }
                 if !json {
                     print(String(format: "  ok   %-5@ %6.0f ms  %@", format.id, Date().timeIntervalSince(start) * 1000,
-                                 ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)))
+                                 ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                          + (pages.map { "  \($0) pages" } ?? ""))
                 }
             } catch {
                 failures += 1

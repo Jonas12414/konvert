@@ -1,3 +1,4 @@
+import KonvertCore
 import ServiceManagement
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.revealKey) private var revealInFinder = false
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var libreOfficeInstalled = OfficeConverter.isInstalled
 
     var body: some View {
         Form {
@@ -41,8 +43,15 @@ struct SettingsView: View {
                 }
                 Toggle("Reveal converted files in Finder", isOn: $revealInFinder)
                 Toggle("Play a sound when done", isOn: $playSound)
+                if !libreOfficeInstalled {
+                    // A hint only: Konvert never installs or downloads LibreOffice itself.
+                    Text("Install LibreOffice for exact PPTX/XLSX/DOCX → PDF")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .onAppear { libreOfficeInstalled = OfficeConverter.isInstalled }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize()
