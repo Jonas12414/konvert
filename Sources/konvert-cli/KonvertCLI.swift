@@ -9,7 +9,8 @@ import PDFKit
 ///   konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
 ///   konvert-cli tools <file>...                 tool ids offered for the selection (the ⇧⌥ wheel)
 ///   konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
-///                                               prints the result path, or the text (read-qr)
+///                                               prints the result path, or the text (read-qr, ocr-copy); with
+///                                               --json, OCR prints {"progress":0.3} lines before the result
 ///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
 ///                                               every offered format and tool, each in a child process
 ///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
@@ -76,10 +77,12 @@ struct KonvertCLI {
         let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
         let json = takeFlag("--json", from: &rest)
         if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
+        // The app's child protocol: per-page progress lines (OCR), flushed at once, before the result line.
+        let progress: (@Sendable (Double) -> Void)? = json ? { @Sendable value in printFlushed(ChildProgress.line(value)) } : nil
         for file in try existingFiles(rest) {
             let start = Date()
             do {
-                switch try await registry.run(tool, on: file, options: .init(quality: quality), into: out) {
+                switch try await registry.run(tool, on: file, options: .init(quality: quality, progress: progress), into: out) {
                 case .file(let result):
                     if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
                 case .text(let text):
@@ -130,6 +133,16 @@ struct KonvertCLI {
     }
 
     static func millis(since start: Date) -> Int { Int(Date().timeIntervalSince(start) * 1000) }
+
+    static let stdoutLock = NSLock()
+
+    /// stdout is block-buffered in a pipe: without the flush the parent would see progress only at the end.
+    @Sendable static func printFlushed(_ line: String) {
+        stdoutLock.withLock {
+            print(line)
+            fflush(nil)
+        }
+    }
 
     static func printJSON(_ result: ChildResult) {
         let data = (try? JSONEncoder().encode(result)) ?? Data()

@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). Open: WebM/MKV/AVIF output, HDR→SDR tone mapping | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). Open: crop, OCR → TXT/searchable PDF (beyond Tangerine), trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), gesture untested |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. Open: crop, trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | sprint T17 (Office only) |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 
@@ -113,6 +113,42 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   `hiddenFormats` = `{"image": ["ico", …]}`).
 - `Tools` now waits for stdout's end before finishing, so ffmpeg's last progress block isn't lost (it made
   `webmIsTranscodedToH264WithProgress` flaky).
+
+## OCR notes (T17j)
+- **Three tools** for images (anything ImageIO reads; multi-page TIFF = one page per frame, GIF = first frame) and PDFs,
+  last on the ⇧⌥ wheel (a photo's wheel is then exactly 10 slices, one ring): **Copy text** (clipboard; toast
+  "Copied 1.234 characters: <first line>"), **Text (OCR)** (`<name>.txt`), **Searchable PDF** (`<name> (OCR).pdf`).
+  CLI ids `ocr-copy`, `ocr-txt`, `ocr-pdf`.
+- **Recognition:** Vision `VNRecognizeTextRequest`, `.accurate`, languages de-DE then en-US, automatic language detection
+  and language correction on, entirely on-device. PDF pages render at 300 dpi in greyscale (a quarter of the RGB
+  memory), up to 4 pages at a time, each worker with its own `PDFDocument`. Images are recognized at their own pixels,
+  upright (EXIF orientation applied).
+- **Pages that already have text:** a PDF page whose text layer has ≥ 3 letters or digits is read (PDFKit), not
+  recognized. A stray glyph or a lone page number on a scan doesn't count. Text keeps those pages' own text; the
+  searchable PDF keeps them as they are. A PDF that has text on every page → "X is already searchable" (skip). No text
+  anywhere → "No text found in X" (skip).
+- **Reading order** (`ReadingOrder`): lines are deskewed by the median line angle (crooked photos), grouped into blocks
+  (next line just below, overlapping horizontally, similar height; a line under two side-by-side blocks starts its own),
+  blocks ordered by a recursive XY cut (horizontal bands first, then columns left to right, else top to bottom). Text:
+  a block's lines one per line, a blank line between blocks, two one-line blocks on one row joined by a space (word gap)
+  or a tab ("Total → 12,00 €"). Several pages: `--- page N ---` lines (readable, also when pasted into Claude).
+  Known limit: table cells with tight rows stack into column blocks and read column by column, as in Tesseract.
+- **Searchable PDF:** each recognized line is drawn as invisible Helvetica (text render mode 3) whose run is scaled to
+  the line's box (size from the box height, width by horizontal scaling, turned with the box), so search hits and
+  selections sit on the visible words. A recognized PDF page is redrawn into a one-page PDF (`drawPDFPage`: content
+  streams and image data copied, nothing re-encoded) with the text on top, then swapped into the original
+  `PDFDocument` (rotation, annotations moved over); every other page, the outline and the document info stay. An image
+  becomes one page at Image → PDF's size (DPI from the file, else 1 px = 1 pt up to A4): an upright JPEG keeps its own
+  bytes, PNG/TIFF/BMP/GIF their pixels, HEIC/WebP become a JPEG at ≥ 0.9.
+- **Progress and cancel:** the PDF tools run in the `konvert-cli tool --json` child; it prints `{"progress":0.3}` after
+  each page (flushed), the parent forwards them to the toast and restarts the 60 s timeout on each one, so a 200-page
+  scan isn't killed while it moves and a page that hangs still is. Esc kills the child (T17e plumbing). In-process
+  (images) the Vision request is cancelled with the task. `LineSplitter` now buffers bytes, so a UTF-8 character
+  split across two pipe reads stays whole (long OCR result lines), and a last line without a newline still counts.
+- **Numbers** (release CLI, M-series, synthetic 300 dpi fixtures): letter photo (JPG, 2480 × 3508) → text 1.0 s,
+  → searchable PDF 1.0 s; 10-page image-only scan → searchable PDF 5.1 s (target 15 s), → text 4.9 s; mixed 4-page
+  PDF (2 typed, 2 scanned) 1.4 s. Word recall 100 % on all of them; the in-test 200 dpi two-column image 98 % (Vision
+  reads the proper noun "Müggelsee" as "Muggelsee" at 200 dpi, also with language detection off).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

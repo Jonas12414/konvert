@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Real-file matrix: picks up to N real samples per type from Spotlight (read-only, nothing is copied
 # into the repo), runs `konvert-cli matrix` on each into a temp dir (every format, then every ⇧⌥ tool as
-# `tool:<id>` rows), writes a report with anonymised names (type + index + size only). A tool with
-# nothing to gain (already small, no QR code) is a "skip", not a failure.
+# `tool:<id>` rows, incl. the OCR tools ocr-copy / ocr-txt / ocr-pdf for images and PDFs), writes a report with
+# anonymised names (type + index + size only). Text results (read-qr, ocr-copy) are reported by length only, never
+# their content. A tool with nothing to gain (already small, no QR code, no text, already searchable) is a "skip",
+# not a failure.
 # Skips ~/Library, the private space, Arvana, Trash, dev folders.
 #   Scripts/matrix.sh [--per-type 3] [--timeout 60] [--max-mb 150] [--report <file>] [--types "png pdf ..."]
 set -euo pipefail
@@ -72,7 +74,7 @@ out += [f"**{len(by)} input types, {len(files)} sample files, {len(rows)} conver
 for ext, rs in by.items():
     for r in rs:
         res = "ok" if r["ok"] else "skip" if r.get("skipped") else "FAIL"
-        det = (f"{r['bytes']} chars" if r["format"] == "tool:read-qr" else mb(r["bytes"])) if r["ok"] \
+        det = (f"{r['bytes']} chars" if r["format"] in ("tool:read-qr", "tool:ocr-copy") else mb(r["bytes"])) if r["ok"] \
             else r.get("error", "").replace("|", "/")
         out.append(f"| {ext} | #{r['idx']} | {mb(r['size'])} | {r['format']} | {res} | {r['ms']} | {det} |")
 fails = [r for r in rows if not r["ok"] and not r.get("skipped")]

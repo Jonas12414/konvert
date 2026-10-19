@@ -88,15 +88,15 @@ public struct PDFConverter: Converter {
         try Imaging.encode(try renderImage(page, format: format), as: format, quality: quality, to: url)
     }
 
-    static func renderImage(_ page: PDFPage, format: Format = .png) throws -> CGImage {
-        let box = page.bounds(for: .mediaBox)
-        let quarterTurns = (page.rotation / 90) % 2 != 0
-        let size = quarterTurns ? CGSize(width: box.height, height: box.width) : box.size
+    /// The page as it is displayed (rotation applied), at `dpi`. `gray`: 8-bit greyscale, a quarter of the memory
+    /// (OCR at 300 dpi).
+    static func renderImage(_ page: PDFPage, format: Format = .png, dpi: CGFloat = dpi, gray: Bool = false) throws -> CGImage {
+        let size = displayedSize(of: page)
         let scale = min(dpi / 72, maxPixelSide / max(size.width, size.height, 1))
         let width = max(Int((size.width * scale).rounded()), 1), height = max(Int((size.height * scale).rounded()), 1)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let space = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)
         else { throw ConversionError.encodeFailed(format.name) }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -105,6 +105,12 @@ public struct PDFConverter: Converter {
         page.draw(with: .mediaBox, to: context)
         guard let image = context.makeImage() else { throw ConversionError.encodeFailed(format.name) }
         return image
+    }
+
+    /// The media box as displayed: width and height swap for a page turned by 90° or 270°.
+    static func displayedSize(of page: PDFPage) -> CGSize {
+        let box = page.bounds(for: .mediaBox)
+        return (page.rotation / 90) % 2 != 0 ? CGSize(width: box.height, height: box.width) : box.size
     }
 }
 

@@ -94,18 +94,23 @@ public extension ConversionEngine {
         return URL(fileURLWithPath: output)
     }
 
-    /// Runs `tool args...` and returns its successful result line. A child that hangs, crashes or prints no
-    /// result throws `isolatedFailure`; a reported failure throws `nothingToGain` or `reported`.
-    func runChildProcess(_ args: [String], tool: String, timeout: TimeInterval, label: String) async throws -> ChildResult {
+    /// Runs `tool args...` and returns its successful result line. A child that hangs (no output for `timeout`: each
+    /// progress line restarts the clock), crashes or prints no result throws `isolatedFailure`; a reported failure
+    /// throws `nothingToGain` or `reported`. Progress lines (`ChildProgress`) go to `progress`.
+    func runChildProcess(_ args: [String], tool: String, timeout: TimeInterval, label: String,
+                         progress: (@Sendable (Double) -> Void)? = nil) async throws -> ChildResult {
         // The child's temp files live in a folder the parent owns, so a killed child leaves nothing behind.
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("Konvert-child-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
 
-        let stdout: String
+        let lines = LockedLines()
         do {
-            stdout = try await Tools.capture(tool, args, timeout: timeout, environment: ["TMPDIR": scratch.path + "/"])
+            try await Tools.run(tool, args, timeout: timeout, timeoutRestartsOnOutput: true,
+                                environment: ["TMPDIR": scratch.path + "/"]) { line in
+                if let value = ChildProgress.value(in: line) { progress?(value) } else { lines.append(String(line)) }
+            }
         } catch {
             // A killed child (timeout, crash, cancel) may leave its own helpers running, e.g. LibreOffice, whose
             // private profile lives in the scratch folder.
@@ -116,7 +121,7 @@ public extension ConversionEngine {
             default: throw error
             }
         }
-        guard let line = stdout.split(separator: "\n").last,
+        guard let line = lines.last,
               let result = try? JSONDecoder().decode(ChildResult.self, from: Data(line.utf8))
         else {
             throw ConversionError.isolatedFailure(file: label, reason: "no result from converter")
@@ -126,5 +131,31 @@ public extension ConversionEngine {
             throw result.skipped == true ? ConversionError.nothingToGain(message) : ConversionError.reported(message)
         }
         return result
+    }
+}
+
+/// `{"progress":0.4}`: a line the child prints (and flushes) after each page while it works, before its result line.
+public enum ChildProgress {
+    public static func line(_ value: Double) -> String {
+        "{\"progress\":\(min(max(value, 0), 1))}"
+    }
+
+    public static func value(in line: Substring) -> Double? {
+        guard line.hasPrefix("{\"progress\":"), line.hasSuffix("}") else { return nil }
+        return Double(line.dropFirst(12).dropLast())
+    }
+}
+
+/// The child's non-progress stdout lines, appended from the pipe's reader thread.
+private final class LockedLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ line: String) {
+        lock.withLock { lines.append(line) }
+    }
+
+    var last: String? {
+        lock.withLock { lines.last { !$0.isEmpty } }
     }
 }
