@@ -1,6 +1,7 @@
 # Konvert
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files → format wheel → drop.
+Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR).
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
 ## Build / run / test (no Xcode, SwiftPM only)
@@ -10,8 +11,9 @@ Scripts/run.sh                  # package build/Konvert.app (ad-hoc signed) + re
 Scripts/install.sh              # package + install to /Applications + relaunch (needed for open-at-login)
 Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
 Scripts/swift.sh build -c release --product konvert-cli
-$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format, pass/fail + timing
-$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file> --to jpg --out <dir>   # simulated Photos/Mail drop
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format + tool, pass/skip/fail + timing
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tools <file>    # ⇧⌥ wheel ids; `tool <id> <file> --out <dir>` runs one
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file> --to jpg --out <dir>   # simulated Photos/Mail drop (or --tool <id>)
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 ```
@@ -30,16 +32,25 @@ ships without module files here.
   `Converters/PDFConverter` (pages → images, text,
   smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout; `KONVERT_SOFFICE=/missing` pretends it isn't installed), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables).
+- `Tool.swift` + `FileTools/`: the ⇧⌥ tools. `Tool` protocol (`applies(to: ToolInput)` by type, so promised files get
+  tools too; `run` → file or text), `ToolRegistry` (wheel order, `run` places `<name><nameSuffix>.<ext>` without
+  overwriting, `runIsolated` puts PDFs in the `konvert-cli tool --json` child, `runAll` batches; "nothing to gain"
+  → `BatchResult.skipped`, not an error). `CompressTool`, `ResizeTool` (50 %, 2048/1080 px, 1080p/720p), `RotateTool`,
+  `StripMetadataTool`, `ReadQRTool` (Vision; text → clipboard in the app); recipes in `ImageOps` (ImageIO) and
+  `MediaOps` (ffmpeg, VideoToolbox; HEVC stays HEVC incl. 10-bit HLG).
 - `ChildConversion.swift`: document/PDF conversions (AppKit/TextKit/PDFKit can hang or crash) run in the bundled
   `Contents/MacOS/konvert-cli` child via `Tools.run/capture(timeout:)`, 60 s, killed on timeout; toast
   "Couldn't convert X (took too long)". Images and media stay in-process. `convert|combine --json` is the child protocol.
-- `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount),
-  `Wheel.swift` (non-activating panel + `WheelView` drop targets; release detected by polling mouse buttons),
+- `Sources/Konvert`: app. `DragMonitor` (global mouse monitors + `NSPasteboard(name: .drag)` changeCount; ⌥ held at
+  drag start = tools), `Wheel.swift` (non-activating panel + `WheelView` drop targets showing `WheelContent` labels;
+  release detected by polling mouse buttons, the same poll switches formats → tools once ⌥ goes down),
   `AppModel` (runs conversions, 4 in parallel), `Toast`, `Settings` (`Prefs` keys).
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
-- Every new conversion: converter in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
+- Every new conversion or tool: in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
+- Tests that encode video go in a `.serialized` suite: parallel ffmpeg runs starve the timing tests (promise
+  timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
 - Never overwrite user files. Output goes next to the original unless a directory is passed.
 - Never name or style it like Tangerine.

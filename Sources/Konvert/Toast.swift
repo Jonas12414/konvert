@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 enum ToastStyle {
-    case working, done, failed
+    /// `info`: nothing went wrong and nothing was made ("already as small as it gets").
+    case working, done, failed, info
 }
 
 /// Small status capsule near the bottom of the screen the cursor is on.
@@ -40,7 +41,7 @@ final class ToastController {
         hideTask?.cancel()
         guard style != .working else { return }
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(style == .failed ? 5 : 2))
+            try? await Task.sleep(for: .seconds(style == .failed ? 5 : style == .info ? 4 : 2))
             guard !Task.isCancelled else { return }
             self?.panel.orderOut(nil)
         }
@@ -72,6 +73,8 @@ struct ToastView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             case .failed:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .info:
+                Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
             }
             Text(text)
                 .font(.system(size: 13, weight: .medium))

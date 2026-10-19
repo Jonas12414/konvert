@@ -32,6 +32,7 @@ struct MenuContent: View {
     var body: some View {
         Toggle("Enabled", isOn: $model.isEnabled)
         Text("Hold ⇧ Shift while dragging files")
+        Text("Hold ⇧⌥ Shift-Option for tools")
         Divider()
         if !model.recent.isEmpty {
             Section("Recent") {

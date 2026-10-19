@@ -208,7 +208,9 @@ import UniformTypeIdentifiers
         let (scratch, downloads) = try folders()
         let source = FixtureSource(files: [try Fixture.image(.png, name: "arrived")], unwritten: 1)
         let drop = try PromisedDrop(source: source, scratchRoot: scratch)
-        let result = await drop.run(to: .jpg, into: downloads, engine: engine, timeout: .milliseconds(300))
+        // The file arrives after 50 ms on a GCD queue; 2 s leaves room for a busy machine (the full suite saturates
+        // every core at times, and 300 ms made this fail there). The unwritten file always costs the whole timeout.
+        let result = await drop.run(to: .jpg, into: downloads, engine: engine, timeout: .seconds(2))
 
         #expect(result.outputs.map(\.lastPathComponent) == ["arrived.jpg"])
         #expect(result.errors == ["1 of 2 dragged files didn't arrive in time"])
