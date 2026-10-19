@@ -18,12 +18,18 @@ final class WheelController {
         return panel
     }()
     private var releaseTimer: Timer?
+    /// Drops from Photos, Mail or Safari carry file promises instead of URLs. Called during the drop.
+    var onPromiseDrop: ((Format, [NSFilePromiseReceiver]) -> Void)?
 
     func show(formats: [Format], fileCount: Int, at point: NSPoint, onDrop: @escaping (Format, [URL]) -> Void) {
         view.configure(formats: formats, fileCount: fileCount)
         view.onDrop = { [weak self] format, urls in
             self?.hide()
             onDrop(format, urls)
+        }
+        view.onPromiseDrop = { [weak self] format, receivers in
+            self?.hide()
+            self?.onPromiseDrop?(format, receivers)
         }
 
         let side = WheelView.diameter
@@ -75,6 +81,7 @@ final class WheelView: NSView {
     private let outerRadius: CGFloat = 158
 
     var onDrop: ((Format, [URL]) -> Void)?
+    var onPromiseDrop: ((Format, [NSFilePromiseReceiver]) -> Void)?
     private var formats: [Format] = []
     private var fileCount = 1
     private var hovered: Int? {
@@ -89,7 +96,7 @@ final class WheelView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
     }
 
     required init?(coder: NSCoder) { fatalError("WheelView is code-only") }
@@ -184,9 +191,17 @@ final class WheelView: NSView {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard let index = hovered, formats.indices.contains(index) else { return false }
-        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        guard !urls.isEmpty else { return false }
+        let pasteboard = sender.draggingPasteboard
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         let format = formats[index]
+        if urls.isEmpty {
+            // File promises must be called in now, while the drop is being performed.
+            let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver] ?? []
+            guard !receivers.isEmpty else { return false }
+            hovered = nil
+            onPromiseDrop?(format, receivers)
+            return true
+        }
         hovered = nil
         onDrop?(format, urls)
         return true

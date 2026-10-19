@@ -31,14 +31,34 @@ public final class ConversionEngine: Sendable {
     /// A file that already is the format counts as satisfied, so a JPG+PNG selection still
     /// offers both. Several files that can all become PDF also get "1 PDF" (combine).
     public func formats(for urls: [URL]) -> [Format] {
-        var candidates: [Format] = []
-        var allowedPerFile: [Set<String>] = []
+        var files: [(type: UTType, blocked: Set<Format>)] = []
         for url in urls {
             guard let type = Self.contentType(of: url) else { return [] }
-            let blocked = converters.reduce(into: Set<Format>()) { $0.formUnion($1.unavailableOutputs(for: url)) }
-            let outputs = formats(for: type).filter { !blocked.contains($0) }
+            files.append((type, converters.reduce(into: Set<Format>()) { $0.formUnion($1.unavailableOutputs(for: url)) }))
+        }
+        return formats(for: files, offeringOwn: false)
+    }
+
+    /// Formats for promised files (Photos, Mail, Safari), known only by type until they're dropped.
+    /// Also offers the files' own format, at its catalog position: the promised file exists nowhere
+    /// on disk yet, so "JPG" for a JPEG photo saves it to Downloads as-is.
+    public func formats(forTypes types: [UTType]) -> [Format] {
+        formats(for: types.map { ($0, []) }, offeringOwn: true)
+    }
+
+    private func formats(for files: [(type: UTType, blocked: Set<Format>)], offeringOwn: Bool) -> [Format] {
+        var candidates: [Format] = []
+        var allowedPerFile: [Set<String>] = []
+        for file in files {
+            var outputs = formats(for: file.type).filter { !file.blocked.contains($0) }
             var allowed = Set(outputs.map(\.id))
-            if let own = Format.matching(type) { allowed.insert(own.id) }
+            if let own = Format.matching(file.type) {
+                allowed.insert(own.id)
+                if offeringOwn, !outputs.isEmpty, !outputs.contains(own) {
+                    let rank = { (format: Format) in Format.all.firstIndex(of: format) ?? Format.all.endIndex }
+                    outputs.insert(own, at: outputs.firstIndex { rank($0) > rank(own) } ?? outputs.endIndex)
+                }
+            }
             allowedPerFile.append(allowed)
             candidates += outputs
         }
@@ -46,9 +66,9 @@ public final class ConversionEngine: Sendable {
         var result = candidates.filter { format in
             seen.insert(format.id).inserted
                 && allowedPerFile.allSatisfy { $0.contains(format.id) }
-                && !urls.allSatisfy { isAlready($0, format) }
+                && (offeringOwn || !files.allSatisfy { Format.matching($0.type) == format })
         }
-        if urls.count > 1, allowedPerFile.allSatisfy({ $0.contains(Format.pdf.id) }) {
+        if files.count > 1, allowedPerFile.allSatisfy({ $0.contains(Format.pdf.id) }) {
             let index = result.firstIndex(of: .pdf).map { $0 + 1 } ?? result.endIndex
             result.insert(.combinedPDF, at: index)
         }
