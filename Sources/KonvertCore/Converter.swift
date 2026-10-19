@@ -30,16 +30,17 @@ public protocol Converter: Sendable {
     /// Formats this converter can produce from a file of `type`, in wheel order.
     /// Never includes the input's own format.
     func outputs(for type: UTType) -> [Format]
-    /// Formats from `outputs(for:)` that this specific file cannot become (e.g. audio targets for a
-    /// silent video). Must be fast and cached; return an empty set when unsure.
-    func unavailableOutputs(for url: URL) -> Set<Format>
+    /// Formats from `outputs(for:)` that this specific file cannot become, with the reason shown on the greyed-out
+    /// slice (a silent video can't become MP3: "no audio track"). Runs while the wheel is already visible, so it may
+    /// inspect the file, but should cache its answers. Return nothing when unsure.
+    func unavailableOutputs(for url: URL) async -> [Format: String]
     /// Writes the result and returns it: usually `request.output`, or a folder inside
     /// `request.workDirectory` when one input yields several files (PDF pages → images).
     func convert(_ request: ConversionRequest) async throws -> URL
 }
 
 public extension Converter {
-    func unavailableOutputs(for url: URL) -> Set<Format> { [] }
+    func unavailableOutputs(for url: URL) async -> [Format: String] { [:] }
 }
 
 public enum ConversionError: LocalizedError, Sendable {

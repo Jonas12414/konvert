@@ -41,7 +41,7 @@ Rules:
 | 0 | Foundation | SwiftPM, no Xcode project; engine, CLI, tests, packaging scripts | `Scripts/test.sh` green | ✅ 2026-10-18 |
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
-| 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast. Open: WebM/MKV/AVIF output, cancel, HDR→SDR tone mapping, per-file "has audio" check before the wheel | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
+| 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). Open: WebM/MKV/AVIF output, HDR→SDR tone mapping | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
 | 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). Open: crop, OCR → TXT/searchable PDF (beyond Tangerine), trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | sprint T17 (Office only) |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
@@ -83,6 +83,36 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - **Rotate:** JPG/HEIC/TIFF get a new orientation tag (lossless, same bytes of image data), PNG/BMP/WebP pixels are
   moved, PDF pages get `rotation + 90`, video gets a new display matrix (`-display_rotation`, stream copy, ffmpeg ≥ 7).
 - **Resize video:** short side to 1080/720 after applying the rotation, so a portrait clip stays portrait; never upscales.
+
+## Wheel and toast notes (T17e)
+- **Geometry** lives in Core (`WheelLayout`, `SliceArming`), the view only draws it. Up to 10 slices: one ring (radius
+  50–165). More: two rings, the first 6 slices (each converter lists its most used formats first) inside (50–125), the
+  rest outside (129–205), at most 20. Slice 0 of each ring sits at 12 o'clock. The narrowest slice is never thinner than
+  a full 10-slice wheel's (test `slicesStayWideEnoughToHit`).
+- **Hit area:** everything outside the 50 px cancel hole and up to 45 px beyond the outer ring counts; the gap between
+  the rings goes to the nearer ring. The panel is that big (420 / 490 px), transparent outside the drawn wheel.
+- **Dwell:** a slice arms after 0.15 s under the cursor; until then the previously armed slice stays the drop target,
+  so a drop that slips onto a neighbour on release still lands where the cursor rested. The hole disarms at once. A
+  drop before anything armed is refused (the file slides back) with an info toast. Armed = accent colour, waiting =
+  lighter grey.
+- **Has audio/video:** the wheel shows every slice by type at once; `ConversionEngine.unavailableFormats` /
+  `ToolRegistry.unavailableTools` then probe in the background (`MediaProbeCache`: ffprobe, 5 s timeout, cached per
+  path + modification date + size, concurrent asks share a probe, failures not cached) and grey out what the content
+  rules out: silent video → no MP3/M4A/WAV, audio-only MP4/MOV → no MP4/MOV/GIF and no video tools. Hovering a greyed
+  slice says why in the centre. `konvert-cli formats|tools` print them as `unavailable: …`; `matrix` skips them.
+- **Cancel:** every drop runs as a job. Esc (a Carbon hot key, registered only while a job runs: global key monitors
+  would need Accessibility; it takes Esc from the front app meanwhile, Settings can turn it off), a click on the working
+  toast or the menu cancel all jobs. `Tools` kills the tool on task cancellation (SIGTERM, SIGKILL after 2 s), work
+  folders are deleted, a killed `konvert-cli` child also takes down helpers that name its scratch folder (LibreOffice),
+  in-process converters check before placing a result. Finished files of a batch stay; the toast says
+  "Cancelled · 2 done".
+- **Done toast:** shows the output size (sum for several files, folder contents for page exports); a click reveals the
+  files in Finder. The toast stays while the cursor is on it.
+- **Settings:** gesture ⇧ or ⇧⌃ (tools = that + ⌥; ⇧⌃ lets Konvert run next to Tangerine), photo and video quality
+  (video = MP4/MOV re-encodes), hidden formats per kind of dragged file (`WheelFilter`, stored as
+  `hiddenFormats` = `{"image": ["ico", …]}`).
+- `Tools` now waits for stdout's end before finishing, so ffmpeg's last progress block isn't lost (it made
+  `webmIsTranscodedToH264WithProgress` flaky).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

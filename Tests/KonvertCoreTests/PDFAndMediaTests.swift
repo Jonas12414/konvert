@@ -125,12 +125,35 @@ struct MediaConverterTests {
         try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
                                        "-i", "testsrc=duration=1:size=160x120:rate=10", "-c:v", "libx264",
                                        "-pix_fmt", "yuv420p", "-an", url.path])
-        #expect(MediaConverter.hasAudioStream(url) == false)
-        #expect(engine.formats(for: [url]) == [.mov, .gif])
+        #expect(await MediaProbeCache.ffprobe(url) == MediaStreams(hasAudio: false, hasVideo: true))
+        // The wheel shows every slice at once (by type) and greys out the audio ones when the probe answers.
+        #expect(engine.formats(for: [url]) == [.mov, .gif, .mp3, .m4a, .wav])
+        #expect(await engine.unavailableFormats(for: [url])
+            == [.mp3: "no audio track", .m4a: "no audio track", .wav: "no audio track"])
+        #expect(await engine.availableFormats(for: [url]) == [.mov, .gif])
         // A video with sound keeps them; a silent + a sounding selection offers only the shared formats.
         let loud = try await clip("loud.mp4")
-        #expect(engine.formats(for: [loud]).contains(.mp3))
-        #expect(!engine.formats(for: [url, loud]).contains(.mp3))
+        #expect(await engine.availableFormats(for: [loud]).contains(.mp3))
+        #expect(await !engine.availableFormats(for: [url, loud]).contains(.mp3))
+    }
+
+    @Test func audioOnlyMP4OffersNoVideoTargetsOrTools() async throws {
+        let url = try Fixture.directory().appendingPathComponent("voice memo.mp4")
+        try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                                       "-i", "sine=frequency=440:duration=1", "-c:a", "aac", url.path])
+        #expect(await MediaProbeCache.ffprobe(url) == MediaStreams(hasAudio: true, hasVideo: false))
+        #expect(await engine.availableFormats(for: [url]) == [.mp3, .m4a, .wav])
+        let unavailable = await engine.unavailableFormats(for: [url])
+        #expect(unavailable[.gif] == "no video track" && unavailable[.mov] == "no video track")
+        // Its own format isn't ruled out: with a real video, MP4 is still offered (and the MP4 itself skipped).
+        let movie = try await clip("movie.mov")
+        #expect(await engine.availableFormats(for: [url, movie]).contains(.mp4))
+
+        let registry = ToolRegistry.shared
+        let tools = registry.tools(for: [url]).map(\.id)
+        #expect(!tools.isEmpty)
+        #expect(await registry.unavailableTools(for: [url]).keys.sorted() == tools.sorted())
+        #expect(await registry.unavailableTools(for: [movie]).isEmpty)
     }
 
     @Test func movToMP4IsALosslessRewrap() async throws {

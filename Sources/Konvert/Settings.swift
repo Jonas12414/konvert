@@ -1,30 +1,99 @@
+import AppKit
 import KonvertCore
 import ServiceManagement
 import SwiftUI
 
 enum Prefs {
-    static let qualityKey = "quality"
+    /// Photo quality keeps the old single "quality" key, so an existing setting carries over.
+    static let photoQualityKey = "quality"
+    static let videoQualityKey = "videoQuality"
     static let playSoundKey = "playSound"
     static let revealKey = "revealInFinder"
+    static let modifierKey = "gestureModifier"
+    static let hiddenFormatsKey = "hiddenFormats"
+    static let escapeCancelsKey = "escapeCancels"
 
-    static var quality: Double { UserDefaults.standard.object(forKey: qualityKey) as? Double ?? 0.85 }
+    static let defaultQuality = 0.85
+
+    static var photoQuality: Double { UserDefaults.standard.object(forKey: photoQualityKey) as? Double ?? defaultQuality }
+    static var videoQuality: Double { UserDefaults.standard.object(forKey: videoQualityKey) as? Double ?? defaultQuality }
     static var playSound: Bool { UserDefaults.standard.object(forKey: playSoundKey) as? Bool ?? true }
     static var revealInFinder: Bool { UserDefaults.standard.bool(forKey: revealKey) }
+    static var escapeCancels: Bool { UserDefaults.standard.object(forKey: escapeCancelsKey) as? Bool ?? true }
+
+    static var gestureModifier: GestureModifier {
+        UserDefaults.standard.string(forKey: modifierKey).flatMap(GestureModifier.init(rawValue:)) ?? .shift
+    }
+
+    static var wheelFilter: WheelFilter {
+        get { WheelFilter(storage: UserDefaults.standard.dictionary(forKey: hiddenFormatsKey) as? [String: [String]] ?? [:]) }
+        set { UserDefaults.standard.set(newValue.storage, forKey: hiddenFormatsKey) }
+    }
+
+    /// Video targets (MP4, MOV) use the video quality, everything else the photo quality.
+    static func quality(for format: Format) -> Double {
+        format.kind == .video ? videoQuality : photoQuality
+    }
+
+    /// Only the image tools (resize, rotate, strip metadata) use a quality; video tools pick bit rates themselves.
+    static var toolQuality: Double { photoQuality }
+}
+
+extension ModifierKeys {
+    init(_ flags: NSEvent.ModifierFlags) {
+        var keys: ModifierKeys = []
+        if flags.contains(.shift) { keys.insert(.shift) }
+        if flags.contains(.control) { keys.insert(.control) }
+        if flags.contains(.option) { keys.insert(.option) }
+        if flags.contains(.command) { keys.insert(.command) }
+        self = keys
+    }
+}
+
+extension FormatKind {
+    /// Settings label for files of this kind being dragged.
+    var draggedTitle: String {
+        switch self {
+        case .image: "Photos and images"
+        case .video: "Videos"
+        case .audio: "Audio"
+        case .document: "Documents and PDFs"
+        case .archive: "Archives"
+        case .data: "Data"
+        }
+    }
 }
 
 struct SettingsView: View {
-    @AppStorage(Prefs.qualityKey) private var quality = 0.85
+    @AppStorage(Prefs.photoQualityKey) private var photoQuality = Prefs.defaultQuality
+    @AppStorage(Prefs.videoQualityKey) private var videoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.playSoundKey) private var playSound = true
     @AppStorage(Prefs.revealKey) private var revealInFinder = false
+    @AppStorage(Prefs.modifierKey) private var modifier = GestureModifier.shift.rawValue
+    @AppStorage(Prefs.escapeCancelsKey) private var escapeCancels = true
+    @State private var filter = Prefs.wheelFilter
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var libreOfficeInstalled = OfficeConverter.isInstalled
 
+    private var gesture: GestureModifier { GestureModifier(rawValue: modifier) ?? .shift }
+
     var body: some View {
         Form {
             Section("Gesture") {
-                LabeledContent("Convert", value: "Hold ⇧ Shift while dragging files")
-                LabeledContent("Tools", value: "Hold ⇧⌥ Shift-Option while dragging files")
+                Picker("Hold while dragging files", selection: $modifier) {
+                    ForEach(GestureModifier.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                LabeledContent("Tools", value: "Hold \(gesture.toolsTitle)")
+                Text("⇧⌃ lets Konvert run next to Tangerine, which listens to ⇧.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Esc cancels a running conversion", isOn: $escapeCancels)
+                Text("While a conversion runs, Esc goes to Konvert instead of the app in front. Clicking the toast cancels too.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("App") {
                 Toggle("Open at login", isOn: $openAtLogin)
@@ -34,14 +103,8 @@ struct SettingsView: View {
                 }
             }
             Section("Output") {
-                LabeledContent("Quality (JPG, HEIC, WebP)") {
-                    HStack {
-                        Slider(value: $quality, in: 0.4...1, step: 0.05)
-                        Text("\(Int((quality * 100).rounded())) %")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                }
+                qualitySlider("Photo quality (JPG, HEIC, WebP)", value: $photoQuality)
+                qualitySlider("Video quality (MP4, MOV)", value: $videoQuality)
                 Toggle("Reveal converted files in Finder", isOn: $revealInFinder)
                 Toggle("Play a sound when done", isOn: $playSound)
                 if !libreOfficeInstalled {
@@ -51,11 +114,59 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Section("Wheel") {
+                Text("Untick a format to hide it from the wheel when you drag that kind of file.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(WheelFilter.sourceKinds, id: \.self) { kind in
+                    let catalog = ConversionEngine.shared.catalog(for: kind)
+                    if !catalog.isEmpty {
+                        DisclosureGroup(disclosureTitle(kind, catalog)) {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 4),
+                                      alignment: .leading, spacing: 6) {
+                                ForEach(catalog) { format in
+                                    Toggle(format.name, isOn: shown(format, for: kind))
+                                        .toggleStyle(.checkbox)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
         }
-        .onAppear { libreOfficeInstalled = OfficeConverter.isInstalled }
+        .onAppear {
+            libreOfficeInstalled = OfficeConverter.isInstalled
+            filter = Prefs.wheelFilter
+        }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 480)
         .fixedSize()
+    }
+
+    private func qualitySlider(_ title: String, value: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: 0.4...1, step: 0.05)
+                Text("\(Int((value.wrappedValue * 100).rounded())) %")
+                    .monospacedDigit()
+                    .frame(width: 44, alignment: .trailing)
+            }
+        }
+    }
+
+    private func disclosureTitle(_ kind: FormatKind, _ catalog: [Format]) -> String {
+        let hidden = catalog.filter { filter.isHidden($0, for: kind) }.count
+        return hidden == 0 ? kind.draggedTitle : "\(kind.draggedTitle) (\(hidden) hidden)"
+    }
+
+    private func shown(_ format: Format, for kind: FormatKind) -> Binding<Bool> {
+        Binding(
+            get: { !filter.isHidden(format, for: kind) },
+            set: { shown in
+                filter.setHidden(!shown, format, for: kind)
+                Prefs.wheelFilter = filter
+            })
     }
 
     private func setOpenAtLogin(_ enabled: Bool) {

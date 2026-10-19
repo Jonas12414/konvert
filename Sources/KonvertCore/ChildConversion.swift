@@ -106,10 +106,15 @@ public extension ConversionEngine {
         let stdout: String
         do {
             stdout = try await Tools.capture(tool, args, timeout: timeout, environment: ["TMPDIR": scratch.path + "/"])
-        } catch ConversionError.timedOut {
-            throw ConversionError.isolatedFailure(file: label, reason: "took too long")
-        } catch ConversionError.crashed {
-            throw ConversionError.isolatedFailure(file: label, reason: "converter crashed")
+        } catch {
+            // A killed child (timeout, crash, cancel) may leave its own helpers running, e.g. LibreOffice, whose
+            // private profile lives in the scratch folder.
+            Tools.killProcesses(matching: scratch.lastPathComponent)
+            switch error {
+            case ConversionError.timedOut: throw ConversionError.isolatedFailure(file: label, reason: "took too long")
+            case ConversionError.crashed: throw ConversionError.isolatedFailure(file: label, reason: "converter crashed")
+            default: throw error
+            }
         }
         guard let line = stdout.split(separator: "\n").last,
               let result = try? JSONDecoder().decode(ChildResult.self, from: Data(line.utf8))

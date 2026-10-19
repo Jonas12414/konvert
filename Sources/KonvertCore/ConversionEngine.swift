@@ -30,29 +30,66 @@ public final class ConversionEngine: Sendable {
     /// Formats every file in the selection can end up as, in the first file's wheel order.
     /// A file that already is the format counts as satisfied, so a JPG+PNG selection still
     /// offers both. Several files that can all become PDF also get "1 PDF" (combine).
+    /// By type only, so it's instant: `unavailableFormats(for:)` then greys out what a file's content rules out.
     public func formats(for urls: [URL]) -> [Format] {
-        var files: [(type: UTType, blocked: Set<Format>)] = []
+        var types: [UTType] = []
         for url in urls {
             guard let type = Self.contentType(of: url) else { return [] }
-            files.append((type, converters.reduce(into: Set<Format>()) { $0.formUnion($1.unavailableOutputs(for: url)) }))
+            types.append(type)
         }
-        return formats(for: files, offeringOwn: false)
+        return formats(for: types, offeringOwn: false)
+    }
+
+    /// Formats from `formats(for: urls)` that some file in the selection can't become, with the reason
+    /// ("no audio track"). Inspects media files (ffprobe, cached per file version, up to 4 at a time), so the wheel
+    /// shows first and greys these slices out when the answer arrives. A file's own format is never ruled out.
+    public func unavailableFormats(for urls: [URL]) async -> [Format: String] {
+        let converters = converters
+        var result: [Format: String] = [:]
+        await withTaskGroup(of: [Format: String].self) { group in
+            var queue = urls.makeIterator()
+            func enqueue() {
+                guard !Task.isCancelled, let url = queue.next() else { return } // the wheel closed
+                group.addTask {
+                    let own = Self.contentType(of: url).flatMap(Format.matching)
+                    var blocked: [Format: String] = [:]
+                    for converter in converters {
+                        for (format, reason) in await converter.unavailableOutputs(for: url) where format != own {
+                            blocked[format] = blocked[format] ?? reason
+                        }
+                    }
+                    return blocked
+                }
+            }
+            for _ in 0..<4 { enqueue() }
+            while let blocked = await group.next() {
+                result.merge(blocked) { first, _ in first }
+                enqueue()
+            }
+        }
+        return result
+    }
+
+    /// `formats(for: urls)` without the unavailable ones: what the CLI lists and the matrix runs.
+    public func availableFormats(for urls: [URL]) async -> [Format] {
+        let unavailable = await unavailableFormats(for: urls)
+        return formats(for: urls).filter { unavailable[$0] == nil }
     }
 
     /// Formats for promised files (Photos, Mail, Safari), known only by type until they're dropped.
     /// Also offers the files' own format, at its catalog position: the promised file exists nowhere
     /// on disk yet, so "JPG" for a JPEG photo saves it to Downloads as-is.
     public func formats(forTypes types: [UTType]) -> [Format] {
-        formats(for: types.map { ($0, []) }, offeringOwn: true)
+        formats(for: types, offeringOwn: true)
     }
 
-    private func formats(for files: [(type: UTType, blocked: Set<Format>)], offeringOwn: Bool) -> [Format] {
+    private func formats(for types: [UTType], offeringOwn: Bool) -> [Format] {
         var candidates: [Format] = []
         var allowedPerFile: [Set<String>] = []
-        for file in files {
-            var outputs = formats(for: file.type).filter { !file.blocked.contains($0) }
+        for type in types {
+            var outputs = formats(for: type)
             var allowed = Set(outputs.map(\.id))
-            if let own = Format.matching(file.type) {
+            if let own = Format.matching(type) {
                 allowed.insert(own.id)
                 if offeringOwn, !outputs.isEmpty, !outputs.contains(own) {
                     let rank = { (format: Format) in Format.all.firstIndex(of: format) ?? Format.all.endIndex }
@@ -66,9 +103,9 @@ public final class ConversionEngine: Sendable {
         var result = candidates.filter { format in
             seen.insert(format.id).inserted
                 && allowedPerFile.allSatisfy { $0.contains(format.id) }
-                && (offeringOwn || !files.allSatisfy { Format.matching($0.type) == format })
+                && (offeringOwn || !types.allSatisfy { Format.matching($0) == format })
         }
-        if files.count > 1, allowedPerFile.allSatisfy({ $0.contains(Format.pdf.id) }) {
+        if types.count > 1, allowedPerFile.allSatisfy({ $0.contains(Format.pdf.id) }) {
             let index = result.firstIndex(of: .pdf).map { $0 + 1 } ?? result.endIndex
             result.insert(.combinedPDF, at: index)
         }
@@ -109,6 +146,9 @@ public final class ConversionEngine: Sendable {
             options: options
         )
         let produced = try await converter.convert(request)
+        // Cancelled while an in-process converter (ImageIO, PDFKit) finished anyway: the result stays in the work
+        // folder, which is deleted.
+        try Task.checkCancellation()
         return try place(produced, format: format, baseName: baseName, in: directory ?? input.deletingLastPathComponent())
     }
 
@@ -133,6 +173,7 @@ public final class ConversionEngine: Sendable {
         }
         let output = work.appendingPathComponent("Combined.pdf")
         guard combined.pageCount > 0, combined.write(to: output) else { throw ConversionError.encodeFailed("combined PDF") }
+        try Task.checkCancellation()
         return try place(output, format: .combinedPDF, baseName: "Combined", in: directory ?? first.deletingLastPathComponent())
     }
 

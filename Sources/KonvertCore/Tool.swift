@@ -56,9 +56,11 @@ public final class ToolRegistry: Sendable {
     ])
 
     public let tools: [any Tool]
+    let probes: MediaProbeCache
 
-    public init(tools: [any Tool]) {
+    public init(tools: [any Tool], probes: MediaProbeCache = .shared) {
         self.tools = tools
+        self.probes = probes
     }
 
     public func tool(id: String) -> (any Tool)? {
@@ -69,6 +71,18 @@ public final class ToolRegistry: Sendable {
     public func tools(for urls: [URL]) -> [any Tool] {
         guard !urls.isEmpty else { return [] }
         return tools.filter { tool in urls.allSatisfy(tool.applies(to:)) }
+    }
+
+    /// Tools from `tools(for: urls)` that some file can't take, by id, with the reason for the greyed-out slice.
+    /// Every video tool works on the picture, so an audio-only MP4/MOV rules them all out. Probes like
+    /// `ConversionEngine.unavailableFormats(for:)` (cached, while the wheel is already visible).
+    public func unavailableTools(for urls: [URL]) async -> [String: String] {
+        var result: [String: String] = [:]
+        for url in urls where ToolInput.of(url) == .video {
+            guard let streams = await probes.streams(for: url), !streams.hasVideo else { continue }
+            for tool in tools where tool.applies(to: .video) { result[tool.id] = "no video track" }
+        }
+        return result
     }
 
     /// Tools for promised files (Photos, Mail, Safari), known only by type until they're dropped.
@@ -99,6 +113,7 @@ public final class ToolRegistry: Sendable {
             return .text(text)
         case .file(let produced):
             guard FileManager.default.fileExists(atPath: produced.path) else { throw ConversionError.encodeFailed(tool.name) }
+            try Task.checkCancellation() // the work folder (and the finished result in it) is deleted
             let placed = try OutputNaming.place(produced, in: directory ?? input.deletingLastPathComponent(),
                                                 baseName: baseName + tool.nameSuffix, fileExtension: produced.pathExtension)
             return .file(placed)

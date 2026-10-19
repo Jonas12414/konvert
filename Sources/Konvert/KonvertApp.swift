@@ -1,3 +1,4 @@
+import KonvertCore
 import SwiftUI
 
 @main
@@ -21,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let folder = ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT"] {
+            UISnapshot.render(into: URL(fileURLWithPath: folder, isDirectory: true))
+            exit(0)
+        }
         model.start()
     }
 }
@@ -28,11 +33,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct MenuContent: View {
     @Bindable var model: AppModel
     @Environment(\.openSettings) private var openSettings
+    @AppStorage(Prefs.modifierKey) private var modifier = GestureModifier.shift.rawValue
+
+    private var gesture: GestureModifier { GestureModifier(rawValue: modifier) ?? .shift }
 
     var body: some View {
         Toggle("Enabled", isOn: $model.isEnabled)
-        Text("Hold ⇧ Shift while dragging files")
-        Text("Hold ⇧⌥ Shift-Option for tools")
+        Text("Hold \(gesture.title) while dragging files")
+        Text("Hold \(gesture.toolsTitle) for tools")
+        if model.runningJobs > 0 {
+            Button("Cancel running conversion") { model.cancelAll() }
+        }
         Divider()
         if !model.recent.isEmpty {
             Section("Recent") {

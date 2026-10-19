@@ -26,10 +26,10 @@ struct KonvertCLI {
         let command = args.removeFirst()
         do {
             switch command {
-            case "formats": try formats(args)
+            case "formats": try await formats(args)
             case "convert": try await convert(args)
             case "combine": try await combine(args)
-            case "tools": try toolList(args)
+            case "tools": try await toolList(args)
             case "tool": try await tool(args)
             case "matrix": try await matrix(args)
             case "promised": try await promised(args)
@@ -40,15 +40,29 @@ struct KonvertCLI {
         }
     }
 
-    static func formats(_ args: [String]) throws {
+    /// The wheel's formats; the ones it greys out (silent video → MP3) follow on a second line.
+    static func formats(_ args: [String]) async throws {
         let files = try existingFiles(args)
         let formats = engine.formats(for: files)
-        print(formats.isEmpty ? "(no conversions)" : formats.map(\.id).joined(separator: " "))
+        let unavailable = await engine.unavailableFormats(for: files)
+        let offered = formats.filter { unavailable[$0] == nil }
+        print(offered.isEmpty ? "(no conversions)" : offered.map(\.id).joined(separator: " "))
+        let greyed = formats.filter { unavailable[$0] != nil }
+        if !greyed.isEmpty {
+            print("unavailable: " + greyed.map { "\($0.id) (\(unavailable[$0]!))" }.joined(separator: ", "))
+        }
     }
 
-    static func toolList(_ args: [String]) throws {
-        let tools = registry.tools(for: try existingFiles(args))
-        print(tools.isEmpty ? "(no tools)" : tools.map(\.id).joined(separator: " "))
+    static func toolList(_ args: [String]) async throws {
+        let files = try existingFiles(args)
+        let unavailable = await registry.unavailableTools(for: files)
+        let tools = registry.tools(for: files)
+        let offered = tools.filter { unavailable[$0.id] == nil }
+        print(offered.isEmpty ? "(no tools)" : offered.map(\.id).joined(separator: " "))
+        let greyed = tools.filter { unavailable[$0.id] != nil }
+        if !greyed.isEmpty {
+            print("unavailable: " + greyed.map { "\($0.id) (\(unavailable[$0.id]!))" }.joined(separator: ", "))
+        }
     }
 
     static func tool(_ args: [String]) async throws {
@@ -142,7 +156,7 @@ struct KonvertCLI {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let helper = selfPath
         var failures = 0
-        for format in engine.formats(for: [file]) {
+        for format in await engine.availableFormats(for: [file]) {
             let start = Date()
             var row: [String: Any] = ["format": format.id]
             do {
@@ -162,7 +176,8 @@ struct KonvertCLI {
             }
             printRow(row, json: json)
         }
-        for tool in withTools ? registry.tools(for: [file]) : [] {
+        let unavailableTools = await registry.unavailableTools(for: [file])
+        for tool in withTools ? registry.tools(for: [file]).filter({ unavailableTools[$0.id] == nil }) : [] {
             let start = Date()
             let label = "tool:\(tool.id)"
             var row: [String: Any] = ["format": label]
@@ -269,14 +284,7 @@ struct KonvertCLI {
     }
 
     /// File size, or the sum of the files inside for folder outputs (PDF pages).
-    static func totalSize(of url: URL) -> Int {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
-        guard (try? url.resourceValues(forKeys: keys))?.isDirectory == true else {
-            return (try? url.resourceValues(forKeys: keys).fileSize) ?? 0
-        }
-        let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []
-        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: keys).fileSize) ?? 0) }
-    }
+    static func totalSize(of url: URL) -> Int { Int(FileSize.total(of: url)) }
 
     struct CLIError: LocalizedError {
         let errorDescription: String?
