@@ -16,6 +16,7 @@ $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tools <file>   
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file> --to jpg --out <dir>   # simulated Photos/Mail drop (or --tool <id>)
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
+KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
 ```
 Always use `Scripts/swift.sh`, never bare `swift`. This Mac's CLT 26.2 install contains stale 2023/24 files
 (`module.modulemap`, `*.private.swiftinterface`) that break builds. The wrapper runs an APFS clone of the CLT
