@@ -23,13 +23,24 @@ public enum ToolOutcome: Sendable, Equatable {
 }
 
 public struct ToolRequest: Sendable {
+    /// The file, or the first of `inputs` for a tool that takes the whole selection (it names the result).
     public let input: URL
+    /// Every input, in the order the tool uses them (`Tool.ordered`): `[input]` unless the tool `combinesSelection`.
+    public let inputs: [URL]
     /// Suggested result path inside `workDirectory`, with the input's own extension. A tool may write
     /// elsewhere in `workDirectory`; the registry moves whatever `.file` it returns.
     public let output: URL
     /// Private scratch folder for this run, deleted afterwards.
     public let workDirectory: URL
     public let options: ConversionOptions
+
+    public init(input: URL, inputs: [URL]? = nil, output: URL, workDirectory: URL, options: ConversionOptions) {
+        self.input = input
+        self.inputs = inputs ?? [input]
+        self.output = output
+        self.workDirectory = workDirectory
+        self.options = options
+    }
 }
 
 /// One operation on a file: compress, resize, strip metadata, rotate, trim borders (the file keeps its kind), smaller
@@ -58,6 +69,14 @@ public protocol Tool: Sendable {
     var opensForSelection: Bool { get }
     /// Offered for any file or folder, whatever its type (Rename…). Default false: images, PDFs, video, audio.
     var takesAnyFile: Bool { get }
+    /// Takes the whole selection at once and makes one file of it (Scans → searchable PDF, T17v): `run` gets every
+    /// input in `request.inputs`, the batch is one history entry, a folder rule runs it once per batch. Default false.
+    var combinesSelection: Bool { get }
+    /// The inputs in the order a combining tool uses them; the first names the result and decides where it goes.
+    /// Default: as selected.
+    func ordered(_ inputs: [URL]) -> [URL]
+    /// The wheel's label for a selection of `count` files ("Scan → searchable PDF" for one). Default `name`.
+    func label(for count: Int) -> String
     /// Writes the result into `request.workDirectory` and returns it, or returns text.
     /// Throws `ConversionError.nothingToGain` when the result would be pointless (no smaller, already that size).
     func run(_ request: ToolRequest) async throws -> ToolOutcome
@@ -71,6 +90,9 @@ public extension Tool {
     var isInteractive: Bool { false }
     var opensForSelection: Bool { false }
     var takesAnyFile: Bool { false }
+    var combinesSelection: Bool { false }
+    func ordered(_ inputs: [URL]) -> [URL] { inputs }
+    func label(for count: Int) -> String { name }
 }
 
 public final class ToolRegistry: Sendable {
@@ -90,6 +112,8 @@ public final class ToolRegistry: Sendable {
         MediaTrimTool(), SpeedTool(0.5), SpeedTool(1.5), SpeedTool(2),
         ReadQRTool(),
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
+        // T17v: the whole selection → one searchable PDF.
+        ScanPDFTool(),
         // T17s: any selection, last on the wheel.
         RenameTool(),
     ])
@@ -140,16 +164,25 @@ public final class ToolRegistry: Sendable {
     /// `<name><nameSuffix>.<ext>`, never overwriting anything.
     public func run(_ tool: any Tool, on input: URL, options: ConversionOptions = .init(),
                     into directory: URL? = nil) async throws -> ToolOutcome {
+        try await run(tool, on: [input], options: options, into: directory)
+    }
+
+    /// Runs a tool that `combinesSelection` once on all of `inputs` (any other tool gets only the first): one result,
+    /// named after the first input in the tool's order, placed next to it (or in `directory`).
+    public func run(_ tool: any Tool, on inputs: [URL], options: ConversionOptions = .init(),
+                    into directory: URL? = nil) async throws -> ToolOutcome {
+        let inputs = tool.combinesSelection ? tool.ordered(inputs) : Array(inputs.prefix(1))
+        guard let input = inputs.first else { throw ConversionError.unsupported("an empty selection") }
         // By type only: size checks (a 2048 px tool on a smaller photo, which a promised file can't be checked for
         // in advance) are the tool's to report as "nothing to gain".
-        guard tool.takesAnyFile || ToolInput.of(input).map(tool.applies(to:)) ?? false else {
-            throw ConversionError.unsupported("\(input.lastPathComponent) with \(tool.name)")
+        for file in inputs where !(tool.takesAnyFile || ToolInput.of(file).map(tool.applies(to:)) ?? false) {
+            throw ConversionError.unsupported("\(file.lastPathComponent) with \(tool.name)")
         }
         let work = try ConversionEngine.makeWorkDirectory()
         defer { try? FileManager.default.removeItem(at: work) }
 
         let baseName = input.deletingPathExtension().lastPathComponent
-        let request = ToolRequest(input: input,
+        let request = ToolRequest(input: input, inputs: inputs,
                                   output: work.appendingPathComponent(baseName).appendingPathExtension(input.pathExtension),
                                   workDirectory: work, options: options)
         let outcome = try await tool.run(request)
@@ -174,20 +207,36 @@ public final class ToolRegistry: Sendable {
         timeout: TimeInterval = ConversionEngine.isolatedTimeout,
         forceIsolation: Bool = false
     ) async throws -> ToolOutcome {
-        guard forceIsolation || ConversionEngine.needsIsolation(input), Tools.path(helper) != nil else {
-            return try await run(tool, on: input, options: options, into: directory)
+        try await runIsolated(tool, on: [input], options: options, into: directory, helper: helper, timeout: timeout,
+                              forceIsolation: forceIsolation)
+    }
+
+    /// `runIsolated` for a tool that `combinesSelection`: one child for all of `inputs` when any of them is a PDF.
+    public func runIsolated(
+        _ tool: any Tool,
+        on inputs: [URL],
+        options: ConversionOptions = .init(),
+        into directory: URL? = nil,
+        helper: String = "konvert-cli",
+        timeout: TimeInterval = ConversionEngine.isolatedTimeout,
+        forceIsolation: Bool = false
+    ) async throws -> ToolOutcome {
+        let inputs = tool.combinesSelection ? inputs : Array(inputs.prefix(1))
+        guard forceIsolation || inputs.contains(where: ConversionEngine.needsIsolation), Tools.path(helper) != nil else {
+            return try await run(tool, on: inputs, options: options, into: directory)
         }
-        var args = ["tool", tool.id, input.path, "--quality", String(options.quality), "--json"]
+        var args = ["tool", tool.id] + inputs.map(\.path) + ["--quality", String(options.quality), "--json"]
+        if !options.scanCleanup { args.append("--no-cleanup") }
         if let directory { args += ["--out", directory.path] }
-        let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout,
-                                                                       label: input.lastPathComponent,
+        let label = inputs.count == 1 ? inputs[0].lastPathComponent : "\(inputs.count) files"
+        let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout, label: label,
                                                                        progress: options.progress)
         if let output = result.output {
             let url = URL(fileURLWithPath: output)
             return result.note.map { .noted(url, $0) } ?? .file(url)
         }
         if let text = result.text { return .text(text) }
-        throw ConversionError.isolatedFailure(file: input.lastPathComponent, reason: "no result from converter")
+        throw ConversionError.isolatedFailure(file: label, reason: "no result from converter")
     }
 }
 

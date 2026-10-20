@@ -8,11 +8,16 @@ public struct ConversionOptions: Sendable {
     public var progress: (@Sendable (Double) -> Void)?
     /// Trim… (T17p): the range the trim window (or `konvert-cli trim`) chose. Other tools ignore it.
     public var trim: TrimSpec?
+    /// Scans → searchable PDF (T17v): crop photos to the document edge, straighten them and raise the contrast a
+    /// little. On by default; `konvert-cli tool scan-pdf --no-cleanup` and Settings turn it off.
+    public var scanCleanup: Bool
 
-    public init(quality: Double = 0.85, progress: (@Sendable (Double) -> Void)? = nil, trim: TrimSpec? = nil) {
+    public init(quality: Double = 0.85, progress: (@Sendable (Double) -> Void)? = nil, trim: TrimSpec? = nil,
+                scanCleanup: Bool = true) {
         self.quality = min(max(quality, 0), 1)
         self.progress = progress
         self.trim = trim
+        self.scanCleanup = scanCleanup
     }
 }
 

@@ -2,7 +2,8 @@
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files or folders → format wheel → drop.
 Hold ⇧⌥ instead → tools wheel (compress, smaller PNG, resize, rotate, strip metadata, trim borders, read QR, OCR: copy
-text / text / searchable PDF; for PDFs also split pages, rotate 180°, remove blank pages, reverse pages, extract images).
+text / text / searchable PDF, Scans → searchable PDF; for PDFs also split pages, rotate 180°, remove blank pages, reverse
+pages, extract images).
 Ways in without the gesture (T17l): Finder right-click → Services ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy
 Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click mode (click, arrows + Return, 1–9/0, Esc).
 Every run is logged (T17n, `~/Library/Application Support/Konvert/history.jsonl`, last 200): the done toast offers Undo (also
@@ -18,6 +19,10 @@ Rename… (T17s): ⇧⌥ on any selection → one window with a live preview (te
 replace with regex, case; extension keep/lowercase/change); conflicts and invalid names in red block Rename until fixed
 or numbered " 2"; never overwrites; the batch is one history entry whose Undo renames everything back. Also
 `konvert-cli rename` and a folder-rule action ("Scan {date} {n:2}").
+Scans → searchable PDF (T17v): ⇧⌥ on photos and/or PDFs → one `<first> (scan).pdf`: ordered (natural name sort, or EXIF
+time for camera names), upright (EXIF, then Vision's text direction), cropped + straightened (document segmentation +
+perspective correction, Settings toggle, default on), A4 width JPEG 0.8, blank pages dropped, OCR text layer; toast
+"4 pages · 1 blank removed · searchable", one Undo. Also for one photo, in folder rules (one PDF per batch) and the CLI.
 Settings → Wheel (T17t): per kind of file (PDFs separate from documents), the formats and the tools wheel can be
 reordered (drag), thinned out (untick) and pinned (★ = inner ring when there are two), with a live preview, "Reset to
 defaults" and "Use my most-used" (from the history, a button, never automatic). The CLI and folder rules list everything.
@@ -61,6 +66,11 @@ KONVERT_PDFTOOLS_SAMPLES=<dir> Scripts/test.sh --filter writesPDFToolSamplesWhen
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool remove-blank scan.pdf   # T17q; also split-pages, rotate-180,
 #   reverse-pages, extract-images. Tools with a note print it after the path ("removed 4 of 10 pages"); --json adds "note".
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli tool scan-pdf IMG_*.jpg scan.pdf [--no-cleanup]   # T17v: all → one
+#   "<first> (scan).pdf" with its note ("3 pages · 1 blank removed · searchable"); --json = the child protocol
+KONVERT_SCAN_SAMPLES=<dir> Scripts/test.sh --filter writesScanSamplesWhenAsked   # T17v: Brief 1/2/3/10.jpg (letter,
+#   blank, upside down, photographed at an angle), camera/IMG_010x.jpg (EXIF times out of name order), Post.pdf
+#   The snapshot also draws 32-tools-4-photos-scan-pdf-armed.png, 33-tools-photo-scan-pdf-armed.png, toast-scan-pdf-undo.png.
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli rename *.jpg --template '{date} Lisbon {n:2}' --sort date --dry-run
 #   T17s: the preview table (old → new, date + source, ✗ taken/invalid); without --dry-run it renames (exit 1 while
 #   anything is red; --number-conflicts adds " 2"). --find/--replace [--regex] [--case-sensitive], --case lower|upper|
@@ -223,7 +233,8 @@ ships without module files here.
   ICCBased/Indexed/named), /Decode, ImageMask, /SMask → alpha → PNG)). `ToolOutcome.noted(URL, String)` (`file`, `note`)
   carries a note: `ChildResult.note`, `BatchResult.notes`, `BatchItem.note` → `HistoryEntry.message`, the app toast and
   `RuleRun.toast` (one file), the CLI and matrix. `RuleMatcher.outputExists` knows folder outputs. A PDF's ⇧⌥ wheel has
-  14 slices since T17s's Rename… (two rings, page chores inside; Settings → Wheel (T17t) can hide or pin them). See
+  15 slices since T17v's Scan → searchable PDF (two rings, page chores inside; Settings → Wheel (T17t) can hide or pin
+them). See
   docs/PLAN.md "PDF page tools (T17q)".
 - T17s Rename… (`Rename/`, Core, UI-free): `RenameSpec` (mode template/replace/case, sort, extension handling,
   `numberConflicts`; Codable) + `RenameText` (replace, case), `RenameTemplate` (tokens `{name} {n} {n:3} {date[:fmt]}
@@ -251,6 +262,21 @@ ships without module files here.
   (pages, Try it, Skip/Back/Next/Done); `HelpWindows` (opens both windows, `showWelcomeIfFirstRun` at launch marks the
   family seen when it opens)), `CheatSheetWindow.swift` (`CheatSheetView`, fixed column widths). See docs/PLAN.md
   "Welcome and How to use (T17u)".
+- T17v Scans → searchable PDF, `FileTools/ScanPDF.swift` (Vision + CoreImage only): `ScanPDFTool` (`scan-pdf`, label
+  "Scan → searchable PDF" for one file via `Tool.label(for:)`), `ScanOrder` (camera-style names (`IMG_`, `DSC`, `PXL_`,
+  `P1…`, `Photo …` + ≥ 3 digits) all with `CaptureDate.exif` → by time, else `localizedStandardCompare`),
+  `ScanPipeline` (`make`: photos → `preparePhoto` (cleanup, upright, ≤ 2480 px, JPEG 0.8, 595.276 pt wide page), PDF pages
+  copied (scanned + upside down → /Rotate += 180) → `BlankPage` drops blanks before OCR → `SearchablePDF.makeFromPDF`;
+  `Report.note`), `TextOrientation` (accurate recognition, characters on lines running right→left vs left→right; the fast
+  recognizer can't tell), `DocumentCleanup` (`VNDetectDocumentSegmentationRequest`, else `VNDetectRectanglesRequest`;
+  plausible = ≥ 20 % of the photo, not the bare frame, brighter/darker than its surroundings by ≥ 0.12; then
+  `CIPerspectiveCorrection` + `CIColorControls` contrast 1.12). New `Tool` requirements with defaults:
+  `combinesSelection` (the whole selection in `ToolRequest.inputs`, one result, one `BatchItem` with every input: one
+  history entry and Undo; `ToolRegistry.run/runIsolated(_:on: [URL])`, `runAll`, the CLI's `tool` command and folder
+  rules all honour it), `ordered(_:)` (the first input names and places the result), `label(for:)` (the app's wheel and
+  the snapshot). `ConversionOptions.scanCleanup` ← `Prefs.scanCleanup` (Settings → General → Output), `--no-cleanup`.
+  The wheel's `drawLabel` breaks a label a second time when a half is still too wide ("Scans → / searchable / PDF").
+  See docs/PLAN.md "Scans → searchable PDF (T17v)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -263,6 +289,7 @@ ships without module files here.
   lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.
   T17q's `PDFPageToolTests` hang off the serialized `ToolRegistryTests` (`extension ToolRegistryTests`).
   T17s's `RenameTests` is its own `.serialized` suite: it renames files on disk but never encodes media.
+  T17v's `ScanPDFTests` hang off the serialized `OCRTests` (`extension OCRTests`): Vision recognition is the heavy part.
 - Rename (T17s) never overwrites and never deletes: `FileManager.moveItem` within the file's folder only, through
   `RenameBatch`; Undo renames back, it doesn't use the Trash.
 - No test races a wall clock (T17r): a loaded Mac misses any budget now and then, and the red runs hid real failures.
