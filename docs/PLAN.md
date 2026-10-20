@@ -46,6 +46,7 @@ Rules:
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
+| 6c | Folder rules | ✅ T17o: opt-in rules (no defaults) watch chosen folders via FSEvents and run any wheel format or tool on new files (filter by kind/extension/name, output next to the original or a subfolder, keep or trash the original), settle wait, loop guard, batched toast with Undo, history, run on existing files, Pause all, power pause | Jonas's HEIC downloads turn into JPGs by themselves | 🟡 built 2026-10-20, untested by hand |
 
 Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about an hour a day.
 
@@ -360,6 +361,61 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   for promised files, whose copies are gone). Clear history at the bottom. The old in-memory list of outputs is gone.
 - **Not done:** Undo for text results (nothing to undo), Redo, a history window or search, undo across a volume that has
   no Trash (NSWorkspace then reports the error in the toast).
+
+## Folder rules (T17o)
+- **Why:** the most common conversions repeat (iPhone HEIC → JPG, screenshots → smaller, scans → searchable). A rule does
+  them as files arrive. Opt-in: Settings → Rules starts empty, there are no default rules, and the README's three
+  suggestions are only suggestions.
+- **Model** (`Rules/FolderRule.swift`): folder, filter (kinds, extensions, comma-separated globs on the name, any case),
+  action (a format or tool id, the same `HistoryEntry.Action` the history logs), output (next to the original / a
+  subfolder), on/off, only new files, keep/trash the original, created (whole seconds, as "Date Added"). Not offered as
+  actions: "1 PDF" (a rule works file by file) and Read QR / Copy text (clipboard only). Pack formats run one file per
+  archive. Stored in `~/Library/Application Support/Konvert/rules.json` (`KONVERT_RULES_FILE` for dev runs); an unreadable
+  file is renamed "rules (unreadable …).json" before the next save instead of being overwritten.
+- **Watching:** one FSEvents stream (file events, 0.3 s latency, since now) over the enabled rules' folders. Only events
+  on a folder's own files count (created, renamed in, modified); subfolders never, so a rule's `Converted/` can't feed
+  it. Dropped events (`MustScanSubDirs`) rescan the folder for files added since the stream started. No catch-up for
+  files that arrived while Konvert wasn't running ("Run on existing files now" covers that).
+- **Settling:** a file is taken once its size and mtime haven't changed for 2 s, it isn't empty, it isn't a partial
+  download (`.download`, `.crdownload`, `.part`, `.partial`, `.opdownload`, `.tmp`) or hidden, and Finder isn't copying
+  it (Finder dates a file in progress 1984-01-24). The finished download arrives under its real name by a rename, which
+  is an event of its own. A file that never settles is dropped after 10 min.
+- **Batching:** settled files of a folder wait while other files of that folder are still settling (up to 5 s), so a
+  drop of 40 photos is one run and one toast. Batches run one at a time.
+- **Loop protection:** (1) the history's outputs (path, and device + inode so a renamed output still counts) and every
+  rule run's outputs, learned before the next batch is looked at; manual conversions feed it too, history on or off;
+  (2) a name ending in the tool's suffix (" (compressed)", " (rotated) 2"); (3) a file that already is the target format
+  isn't offered; (4) output subfolders and all subfolders are never watched; (5) a file version (device, inode, size,
+  mtime) runs once per rule; (6) a file whose output already exists where the rule would put it is "already converted".
+- **Running:** `RuleRunner.run` → `convertAll` / `runAll` (documents and PDFs in the isolated `konvert-cli` child, 4 at
+  once, progress for a single file), into the output folder (made when needed). With "move the original to the Trash",
+  only originals whose item made a file go, in one `TrashCan.recycle` (`NSWorkspace.recycle` in the app), after the run
+  and only if it wasn't cancelled. In the app a rule batch is a job like a drop: working toast with progress, Esc or a
+  click cancels.
+- **Undo:** the entries carry `rule` and `trashedInputs` (original path, Trash path, identity in the Trash); both are
+  optional in the JSON, so older lines read as before. `HistoryUndo.undo` moves the outputs to the Trash as for any run
+  and puts each trashed original back if it's still in the Trash as it was and its old place is free (else it's named
+  and left in the Trash). The toast after a rule run has the Undo button but no ⌘Z hot key: it appears unasked, and
+  ⌘Z should keep going to the app being typed in. Recent marks these runs "by a rule".
+- **Toast:** "3 photos → JPG in Downloads", "Compress: 2 screenshots in Desktop · originals in the Trash",
+  "Downloads rule: 2 done, 1 failed: …". A batch where every file had nothing to gain shows nothing. No sound, no Finder
+  window.
+- **Pausing:** the menu bar's "Rules: N active · Pause all" (shown while a rule exists) stops the stream; files that
+  arrive meanwhile are left alone. Power: on battery below 20 % or in Low Power Mode (each switchable in Settings →
+  Rules, both on) the watcher holds: files keep settling and run once power is back. Power is read every 60 s and on
+  `NSProcessInfoPowerStateDidChange`.
+- **Run on existing files now:** `RuleMatcher.existingFiles` (everything but "only new files" applies; files whose output
+  exists are counted as already done) gives the count on the button; after a confirmation the files go through the same
+  queue, checked again.
+- **Tests** (`RuleTests`, serialized, temp folders, injected rules/history paths, `FolderTrash`): store round trip and
+  unreadable file, canonical folder, filters, actions from the catalog, settle (simulated growth, partial/busy/empty/
+  vanished, a real growing file on a simulated clock), loop guard (renamed output), every skip reason, power policy,
+  runner + Trash + Undo putting originals back, the toasts, and the watcher on a temp folder: 3 HEIC dropped → 3 JPG in
+  one batch with a second rule (JPG → Compress) that must not touch them; Rotate's PNG outputs matching its own filter;
+  a file put into the output subfolder; holding on low battery; run now; paused = nothing watched.
+- **Not done:** catch-up of files that arrived while Konvert was quit, re-watching a folder that appears later (an
+  external drive mounted after launch; edit the rule or relaunch), rules on several folders at once (one rule = one
+  folder), recursive rules, a per-rule history view, rule ordering/conflicts (two rules on the same file both run).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

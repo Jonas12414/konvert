@@ -29,6 +29,7 @@ final class ToastController {
     private var shownPercent = -1
     private var action: (() -> Void)?
     private var undoAction: (() -> Void)?
+    private var undoKeyShown = true
     private var hint: ToastHint?
 
     /// Updates the running toast with a percentage, at most once per percent.
@@ -42,12 +43,16 @@ final class ToastController {
     /// - Parameters:
     ///   - onClick: what a click does (cancel, reveal in Finder); without one a click just hides the toast.
     ///   - onUndo: shows an Undo button, and ⌘Z does the same while the toast is up.
-    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil) {
+    ///   - undoShortcut: false for toasts nobody asked for (a folder rule ran): only the button, so ⌘Z keeps going to
+    ///     the app in front.
+    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil,
+              undoShortcut: Bool = true) {
         workingText = style == .working ? text : ""
         shownPercent = -1
         action = onClick
         undoAction = onUndo
-        if onUndo != nil {
+        undoKeyShown = undoShortcut
+        if onUndo != nil, undoShortcut {
             UndoKey.shared.onPress = { [weak self] in self?.undoPressed() }
             UndoKey.shared.register()
         } else {
@@ -98,7 +103,7 @@ final class ToastController {
     private func render(_ text: String, style: ToastStyle) {
         let clickView = clickView
         let host = NSHostingView(rootView: ToastView(text: text, style: style, hint: hint, showsUndo: undoAction != nil,
-                                                     onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
+                                                     showsUndoKey: undoKeyShown, onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
         let size = host.fittingSize
         clickView.setContent(host, size: size)
         clickView.onClick = { [weak self] in self?.clicked() }
@@ -164,6 +169,8 @@ struct ToastView: View {
     let style: ToastStyle
     let hint: ToastHint?
     var showsUndo = false
+    /// "⌘Z" next to Undo, when the shortcut is live.
+    var showsUndoKey = true
     /// Where the Undo button ended up, for `ToastClickView`'s hit test.
     var onUndoFrame: (@MainActor (CGRect) -> Void)?
 
@@ -201,7 +208,9 @@ struct ToastView: View {
             if showsUndo {
                 HStack(spacing: 5) {
                     Text("Undo").font(.system(size: 12, weight: .semibold))
-                    Text("⌘Z").font(.system(size: 11)).foregroundStyle(.secondary)
+                    if showsUndoKey {
+                        Text("⌘Z").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)

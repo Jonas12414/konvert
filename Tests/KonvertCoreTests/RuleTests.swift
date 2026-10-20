@@ -321,6 +321,12 @@ struct RuleTests {
         try await log.append(run.entries)
         #expect(await HistoryLog(file: log.file).load() == run.entries)
 
+        // Recent says a rule did it.
+        let recent = try #require(HistoryRun.runs(run.entries).first)
+        #expect(recent.isRuleRun && recent.menuTitle(now: Date(timeIntervalSince1970: 1_760_950_030))
+            == "3 files → JPG · 1 of 3 failed · by a rule · just now")
+        #expect(recent.canUndo)
+
         // Undo: the JPGs go to the Trash, the originals come back from it.
         let undoTrash = try FolderTrash()
         let report = await HistoryUndo.undo(run.entries, trash: undoTrash)

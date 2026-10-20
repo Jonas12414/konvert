@@ -103,6 +103,7 @@ public final class RuleWatcher: @unchecked Sendable {
     /// Low battery or Low Power Mode: files keep being noticed but wait; nil runs them.
     public func hold(_ reason: String?) {
         queue.async {
+            if reason != self.holdReason { self.log(reason.map { "holding new files: \($0)" } ?? "running again") }
             self.holdReason = reason
             if reason == nil { self.tick() }
         }

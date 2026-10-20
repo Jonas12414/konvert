@@ -403,9 +403,10 @@ enum UISnapshot {
         report.append("Toasts:")
         for toast in toasts {
             report.append("  \(toast.name): \(toast.text)")
-            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),
-                       to: folder, as: toast.name)
+            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo,
+                                 showsUndoKey: false), to: folder, as: toast.name)
         }
+        report.append("  (Undo is a button only: no ⌘Z hot key for a toast nobody asked for)")
         report.append("Rules (sample):")
         for rule in rules { report.append("  \(rule.title) · \(rule.detail)") }
         try? (report.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("rules.txt"), atomically: true,

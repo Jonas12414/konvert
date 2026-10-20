@@ -34,9 +34,12 @@ enum Prefs {
     static var servicesEnabled: Bool { UserDefaults.standard.object(forKey: servicesEnabledKey) as? Bool ?? true }
     static var menuBarDropEnabled: Bool { UserDefaults.standard.object(forKey: menuBarDropEnabledKey) as? Bool ?? true }
     static var historyEnabled: Bool { UserDefaults.standard.object(forKey: historyEnabledKey) as? Bool ?? true }
-    static var rulesPauseOnBattery: Bool { UserDefaults.standard.object(forKey: rulesPauseOnBatteryKey) as? Bool ?? true }
-    static var rulesPauseInLowPowerMode: Bool {
-        UserDefaults.standard.object(forKey: rulesPauseInLowPowerModeKey) as? Bool ?? true
+    static var rulesPauseOnBattery: Bool { flag(rulesPauseOnBatteryKey, default: true) }
+    static var rulesPauseInLowPowerMode: Bool { flag(rulesPauseInLowPowerModeKey, default: true) }
+
+    /// `bool(forKey:)` with a default for "never set"; also reads `-key NO` from the command line (a string there).
+    private static func flag(_ key: String, default value: Bool) -> Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? value : UserDefaults.standard.bool(forKey: key)
     }
 
     static var gestureModifier: GestureModifier {

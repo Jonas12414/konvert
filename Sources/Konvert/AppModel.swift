@@ -456,7 +456,7 @@ final class AppModel {
     }
 
     /// Rules work quietly: no sound, no Finder window. The toast offers Undo (outputs to the Trash, trashed originals
-    /// back), and the run goes into the history like any other.
+    /// back) as a button only, and the run goes into the history like any other (Recent → Undo works too).
     private func finishRule(_ run: RuleRun) {
         for error in run.result.errors { Log.rules.error("\(error, privacy: .public)") }
         if let error = run.trashError { Log.rules.error("originals to the Trash: \(error, privacy: .public)") }
@@ -482,7 +482,9 @@ final class AppModel {
         let undo: (() -> Void)? = entries.contains(where: \.isUndoable) ? { [weak self] in
             Task { await self?.undo(entries) }
         } : nil
-        toast.show(text, style: run.result.errors.isEmpty ? .done : .failed, onClick: reveal, onUndo: undo)
+        // No ⌘Z: the toast came unasked, ⌘Z belongs to whatever Jonas is typing in.
+        toast.show(text, style: run.result.errors.isEmpty ? .done : .failed, onClick: reveal, onUndo: undo,
+                   undoShortcut: false)
     }
 
     func perform(_ action: RecentMenu.Action, on run: HistoryRun) {

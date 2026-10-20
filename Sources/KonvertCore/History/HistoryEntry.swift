@@ -227,10 +227,14 @@ public struct HistoryRun: Sendable, Equatable, Identifiable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The Recent menu's line: "IMG_2041.HEIC → JPG · 2 min ago".
+    /// The Recent menu's line: "IMG_2041.HEIC → JPG · 2 min ago", "3 files → JPG · by a rule · just now".
     public func menuTitle(now: Date) -> String {
-        ([title] + [status].compactMap { $0 } + [Self.relative(time, now: now)]).joined(separator: " · ")
+        ([title] + [status].compactMap { $0 } + (isRuleRun ? ["by a rule"] : []) + [Self.relative(time, now: now)])
+            .joined(separator: " · ")
     }
+
+    /// A folder rule made this run (T17o), not a drop.
+    public var isRuleRun: Bool { entries[0].rule != nil }
 
     /// The first failure's message, shown above Retry.
     public var error: String? {
