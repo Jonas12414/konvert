@@ -5,6 +5,18 @@ Fully offline. Build, test and architecture: `CLAUDE.md`; plan and decisions: `d
 
 ## How to use
 
+**First launch** opens a short welcome: the gesture as a live demo, the other ways in, and what you can make your own
+(wheel settings, folder rules, Undo and Recent). Each page has a "Try it" hint; Next, Skip and Done close or move on. It
+opens once per version family (all of 0.2.x once, then again for 0.3); menu bar → **Show Welcome Again…** (or Settings →
+General → Help) opens it any time. Menu bar → **How to use Konvert…** is the cheat sheet: every format and tool per kind
+of file, the ways in, and the keys of the click wheel, Trim… and Rename…. It's built from Konvert's own lists, so a new
+format or tool shows up there by itself.
+
+**Permissions: none.** The gesture watches mouse drags (any app may) and reads the dragged files; it never sees what you
+type, so Konvert needs no Accessibility or Input Monitoring access. The welcome and Settings → General → Permissions say
+so. If a later version ever needs one, both explain which and offer a button that opens that page of System Settings;
+Konvert never asks macOS for it by itself.
+
 There are three ways in. All three open the same wheel and convert through the same engine, with the same toast;
 the output goes next to the originals (files promised by Photos, Mail or Safari go to ~/Downloads).
 

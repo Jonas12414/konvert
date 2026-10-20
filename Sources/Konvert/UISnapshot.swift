@@ -343,7 +343,7 @@ enum UISnapshot {
         writeRecentMenu(to: folder)
         writeToastClickCheck(to: folder.appendingPathComponent("toast-clicks.txt"))
         // Settings with the "Ways in" section (reads the current preferences, changes nothing).
-        let settings = NSHostingView(rootView: GeneralSettingsView())
+        let settings = NSHostingView(rootView: GeneralSettingsView(permissions: .notNeeded))
         let settingsWindow = NSWindow(contentRect: NSRect(origin: .zero, size: settings.fittingSize), styleMask: .borderless,
                                       backing: .buffered, defer: false)
         settingsWindow.appearance = NSAppearance(named: .darkAqua)
@@ -354,6 +354,49 @@ enum UISnapshot {
         writeTrim(to: folder)
         writeRename(to: folder)
         writeWheelSettings(to: folder)
+        writeWelcome(to: folder)
+    }
+
+    // MARK: Welcome and How to use (T17u)
+
+    /// The welcome's three pages (the demo frozen on JPG armed), the demo's steps, the permission line as it is today
+    /// and as it would look if a permission were missing (made up: nothing asks macOS), the cheat sheet as a PNG and
+    /// as text. Default wheel settings and ⇧, whatever this Mac's preferences say.
+    private static func writeWelcome(to folder: URL) {
+        let frames = GestureDemo.frames(filter: WheelFilter())
+        let names: [WelcomePage: String] = [.gesture: "welcome-1-gesture", .waysIn: "welcome-2-ways-in",
+                                            .makeItYours: "welcome-3-make-it-yours"]
+        for page in WelcomePage.allCases {
+            writeHosted(WelcomeView(frames: frames, gesture: .shift, permissions: .notNeeded, animates: false,
+                                    demoStep: .armed, page: page),
+                        to: folder, as: names[page] ?? "welcome-\(page.rawValue)")
+        }
+        writeHosted(WelcomeView(frames: frames, gesture: .shift, permissions: .missing([.accessibility]), animates: false,
+                                demoStep: .armed),
+                    to: folder, as: "welcome-1-permission-missing-made-up")
+        for step in GestureDemo.Step.allCases {
+            writeHosted(GestureDemoView(frames: frames, gesture: .shift, animates: false, step: step).padding(12)
+                            .background(Color(nsColor: .windowBackgroundColor)),
+                        to: folder, as: "gesture-demo-\(step.rawValue + 1)-\(step)")
+        }
+        writeHosted(GestureDemoView(frames: frames, gesture: .shiftControl, animates: false, step: .tools).padding(12)
+                        .background(Color(nsColor: .windowBackgroundColor)),
+                    to: folder, as: "gesture-demo-tools-shift-control")
+        writeHosted(Form { Section("Permissions") { PermissionStatusView(state: .missing([.accessibility]), compact: true) } }
+                        .formStyle(.grouped).frame(width: 480),
+                    to: folder, as: "settings-permission-missing-made-up")
+        let sheet = CheatSheet.make()
+        writeHosted(CheatSheetView(sheet: sheet, scrolls: false), to: folder, as: "cheat-sheet")
+        try? (sheet.plainText + "\n").write(to: folder.appendingPathComponent("cheat-sheet.txt"), atomically: true, encoding: .utf8)
+        let state = GesturePermissions.state(probe: NoProbe())
+        try? ("gesture permissions required: \(GesturePermissions.required.map(\.title))\nstate: \(state.headline)\n"
+              + "\(state.explanation)\nwelcome version family of this build: \(WelcomeGate.family(of: HelpWindows.appVersion))\n")
+            .write(to: folder.appendingPathComponent("welcome.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// The snapshot never asks macOS: every permission "not determined".
+    private struct NoProbe: PermissionProbe {
+        func access(to permission: PrivacyPermission) -> PermissionAccess { .notDetermined }
     }
 
     // MARK: Settings → Wheel (T17t)
