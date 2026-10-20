@@ -4,7 +4,7 @@ import Foundation
 /// What a file looked like when Konvert made it. Undo only touches a file that still matches: the same file (device +
 /// inode, not just the same name), the same size, not modified since. So a file someone edited, replaced or moved is
 /// left alone.
-public struct FileIdentity: Codable, Sendable, Equatable {
+public struct FileIdentity: Codable, Sendable, Hashable {
     /// Bytes; for a folder (PDF pages, an extracted archive) the files inside it.
     public var size: Int64
     public var device: Int64
