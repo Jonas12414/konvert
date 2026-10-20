@@ -58,6 +58,11 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 
 ## Known gaps / risks
 1. **The gesture is unproven.** Global mouse monitors plus the drag pasteboard should see Finder drags (Dropover-style). Needs Jonas's test.
+   Fallbacks since T17l, so Konvert is usable even if the gesture never fires: **Finder right-click → Services**
+   ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy Text (OCR)") and **files dropped on the menu-bar icon**, both
+   opening the same wheel in click/keyboard mode. They need no Accessibility either. Still unproven by hand: whether
+   Finder lists the services under Services or Quick Actions on Jonas's macOS, and whether the click wheel's panel gets
+   the keys while Finder stays in front. See "Ways in (T17l)".
 2. **File promises** (T17b). Photos, Mail and Safari drag file *promises*, not URLs. `DragMonitor` reads the promised
    types off the drag pasteboard (`FilePromise`: UTI, legacy extension / HFS code / MIME, else the suggested file name),
    the wheel is built from those types and also offers the own format ("JPG" saves a JPEG photo as-is). At the drop,
@@ -206,6 +211,40 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - **Numbers** (release CLI, M-series, generated fixtures): 51.6 MB CSV (700k rows) → XLSX 5.1 s (27.6 MB; deflate is half of
   it), → JSON 1.3 s; XLSX → CSV 5.2 s (byte-equal); JSON → CSV 2.0 s (byte-equal); CSV → ZIP 1.0 s, ZIP → extract 0.1 s,
   → 7z 30 s (5.2 MB), 7z → extract 0.5 s. Full table in the PR.
+
+## Ways in (T17l)
+- **Why:** the ⇧-drag gesture (global mouse monitors + the drag pasteboard) is still unproven (gap 1). Two ways in that
+  don't depend on it, both with no Accessibility permission, no app extension and no Xcode.
+- **Finder services** (`NSServices` in the Info.plist from `Scripts/package_app.sh`, answered by `ServiceProvider` as
+  `NSApp.servicesProvider`): "Convert with Konvert…" (`public.item`: files and folders) and "Konvert Tools…" (images, PDFs,
+  movies, audio) open the format / tools wheel at the mouse; "Konvert: Copy Text (OCR)" (images, PDFs) runs Copy text
+  straight away (clipboard + toast, same job as the wheel's). Each entry has an empty `NSRequiredContext` (a service
+  without one starts switched off), `NSShouldActivateForServiceRequest` = false (Finder stays in front) and an
+  `NSIconName` (system template images; Finder may use it if it lists the services under Quick Actions). They appear
+  when the app launches (`NSUpdateDynamicServices()`), from /Applications or from `build/` alike; packaging alone
+  already got the worktree build registered (Launch Services + pbs, no launch). Verified headless: `plutil -p`,
+  `pbs -read_bundle build/Konvert.app` parses all three, the snapshot's `services.txt` checks the provider answers each
+  `<message>:userData:error:`. The pasteboard → files part (`ServicePasteboard`) is unit-tested; problems go to the toast,
+  never into the service's `error` (Finder would show an alert).
+- **Menu-bar drop:** `MenuBarDrop` finds SwiftUI's status bar window by its `NSStatusBarButton` (MenuBarExtra hides the
+  `NSStatusItem`), registers it for file URLs and becomes its delegate; AppKit sends a window's drag-destination messages
+  to its delegate. Any previous delegate keeps getting the rest (`forwardingTarget`). The button highlights while files
+  hover; ⌥ at the drop = tools. File URLs only: promised files (Photos/Mail) are handed over only during a drop on the
+  wheel itself, so they need the gesture. Re-attached when the screens change.
+- **Click mode** (`WheelPicker` in Core, `WheelController.showForPicking`): the wheel stays up without a drag. The slice
+  under the mouse is selected at once (no dwell: a click is deliberate), and only crossing into another slice moves the
+  selection, so a shaky hand doesn't undo the arrow keys. Click picks; arrows/Tab walk in wheel order (inner ring, then
+  outer: the digits' order), wrapping and skipping greyed slices; Return/Space picks; 1–9 and 0 (tenth) pick at once
+  (digits drawn on the slices; AZERTY by key position); Esc, the hole or a click outside the drawn wheel closes it (the
+  45 px drop margin doesn't count for clicks). The panel (`WheelPanel`) can become key without activating Konvert;
+  mouse moves come through an `.activeAlways` tracking area, clicks elsewhere through global + local monitors; Esc is
+  also registered as the Carbon hot key while the wheel is up, in case the panel couldn't take the keys. The wheel opens
+  centred on the mouse (services) or just below the icon (`visibleFrame`). A hint pill under the wheel says how to pick.
+- **Settings → Ways in:** one switch per way in (`entryGesture`, `entryServices`, `entryMenuBarDrop`), all on. Finder keeps
+  listing switched-off services (they're static in Info.plist); Konvert then answers with a toast, and the caption points
+  to System Settings → Keyboard → Keyboard Shortcuts → Services to hide them. The menu lists the ways that are on.
+- **Not done:** promised files on the icon; switching formats ↔ tools inside the click wheel; a keyboard shortcut for the
+  services (users can set one in System Settings).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

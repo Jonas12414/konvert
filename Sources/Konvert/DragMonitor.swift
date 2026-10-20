@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// Watches system-wide mouse drags and fires once per drag when files are being dragged with the gesture's keys
 /// held (⇧ or ⇧⌃, Settings; plus ⌥ for the tools). Mouse monitors need no Accessibility permission.
+/// `isEnabled` is the menu's Enabled toggle; Settings → Ways in can switch the gesture off for good.
 @MainActor
 final class DragMonitor {
     var isEnabled = true
@@ -35,7 +36,7 @@ final class DragMonitor {
     }
 
     private func mouseDragged() {
-        guard isEnabled, !firedForCurrentDrag,
+        guard isEnabled, Prefs.gestureEnabled, !firedForCurrentDrag,
               let mode = Prefs.gestureModifier.mode(for: ModifierKeys(NSEvent.modifierFlags)),
               // A new drag session rewrites the drag pasteboard; same count = not a file drag.
               dragPasteboard.changeCount != changeCountAtMouseDown
