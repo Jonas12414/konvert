@@ -26,6 +26,8 @@ final class AppModel {
     @ObservationIgnored private let wheel = WheelController()
     @ObservationIgnored private let toast = ToastController()
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
+    /// Jobs a folder rule started: they don't take Esc from the app in front (nobody asked for them just now).
+    @ObservationIgnored private var ruleJobs: Set<UUID> = []
     @ObservationIgnored private let history = HistoryLog(file: AppModel.historyFile)
     /// Entries undone in this session: the toast's own copies of them don't know.
     @ObservationIgnored private var undoneIDs: Set<UUID> = []
@@ -217,7 +219,7 @@ final class AppModel {
 
     private func jobsChanged() {
         runningJobs = jobs.count
-        if !jobs.isEmpty, Prefs.escapeCancels {
+        if jobs.count > ruleJobs.count, Prefs.escapeCancels {
             EscapeKey.shared.register(for: .jobs)
         } else {
             EscapeKey.shared.unregister(for: .jobs)
@@ -231,8 +233,8 @@ final class AppModel {
         toast.show("Cancelling…", style: .working)
     }
 
-    private func showWorking(_ text: String) {
-        toast.show(text, style: .working) { [weak self] in self?.cancelAll() }
+    private func showWorking(_ text: String, escapeCancels: Bool = true) {
+        toast.show(text, style: .working, onClick: { [weak self] in self?.cancelAll() }, escapeCancels: escapeCancels)
     }
 
     // MARK: drops
@@ -423,11 +425,11 @@ final class AppModel {
 
     // MARK: folder rules
 
-    /// One batch of a folder rule: the same engine, child isolation and progress as a drop (Esc and a click on the
-    /// toast cancel it), then a toast with Undo and the history. Returns the files it made for the watcher's loop guard.
+    /// One batch of a folder rule: the same engine, child isolation and progress as a drop (a click on the toast or the
+    /// menu's Cancel stops it; Esc only while a drop of Jonas's own runs too), then a toast with Undo and the history. Returns the files it made for the watcher's loop guard.
     func runRule(_ rule: FolderRule, on files: [URL]) async -> [URL] {
         Log.rules.notice("\(rule.title, privacy: .public): running on \(files.count) file(s) in \(rule.folder, privacy: .public)")
-        showWorking(Self.ruleWorkingLabel(rule, files))
+        showWorking(Self.ruleWorkingLabel(rule, files), escapeCancels: false)
         let quality = Format.with(id: rule.action.id).map(Prefs.quality(for:)) ?? Prefs.toolQuality
         let options = conversionOptions(quality: quality, reportingProgress: files.count == 1)
         let (engine, registry, parallel) = (engine, registry, Self.maxParallel)
@@ -436,12 +438,14 @@ final class AppModel {
                                  options: options, maxParallel: parallel)
         }
         let id = UUID()
+        ruleJobs.insert(id)
         jobs[id] = Task {
             await withTaskCancellationHandler { _ = await work.value } onCancel: { work.cancel() }
         }
         jobsChanged()
         let run = await work.value
         jobs[id] = nil
+        ruleJobs.remove(id)
         jobsChanged()
         finishRule(run)
         return run.result.outputs

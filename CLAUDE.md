@@ -146,7 +146,7 @@ ships without module files here.
   (IOKit power sources + Low Power Mode). App: `Rules.swift` (`RulesController`: store, watcher, Pause all in
   `rulesPaused`, power poll every 60 s + `NSProcessInfoPowerStateDidChange`, counts; `RulesMenu`), `RulesSettings.swift`
   (`RulesSettingsView`, `RuleRow`, `RuleDraft`, `RuleEditor`), `AppModel.runRule`/`finishRule` (a job like a drop:
-  progress, Esc; toast with an Undo button but no ⌘Z hot key, `Toast.show(undoShortcut:)`; history), Settings is a
+  progress, toast click cancels; no Esc hot key for rule jobs (`ruleJobs`); toast with an Undo button but no ⌘Z hot key, `Toast.show(undoShortcut:)`; history), Settings is a
   `TabView` (General = the old form, `GeneralSettingsView`; Rules). See docs/PLAN.md "Folder rules (T17o)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 

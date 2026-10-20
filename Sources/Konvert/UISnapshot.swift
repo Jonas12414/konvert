@@ -395,7 +395,7 @@ enum UISnapshot {
                 + [BatchItem(inputs: [broken], status: .failed("Couldn't read IMG_2044.HEIC"))]),
             entries: [], trashed: [], trashError: nil)
         let toasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?, undo: Bool)] = [
-            ("toast-rule-working", "Downloads rule: converting 3 files to JPG… 40 %", .working, .cancel, false),
+            ("toast-rule-working", "Downloads rule: converting 3 files to JPG… 40 %", .working, .clickToCancel, false),
             ("toast-rule-done-undo", done.toast ?? "", .done, .reveal, true),
             ("toast-rule-originals-trashed-undo", trashed.toast ?? "", .done, .reveal, true),
             ("toast-rule-partly-failed-undo", failed.toast ?? "", .failed, nil, true),

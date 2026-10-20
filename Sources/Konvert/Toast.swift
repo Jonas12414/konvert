@@ -45,8 +45,9 @@ final class ToastController {
     ///   - onUndo: shows an Undo button, and ⌘Z does the same while the toast is up.
     ///   - undoShortcut: false for toasts nobody asked for (a folder rule ran): only the button, so ⌘Z keeps going to
     ///     the app in front.
+    ///   - escapeCancels: false for a folder rule's run, which doesn't hold the Esc hot key: the hint says "Click".
     func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil,
-              undoShortcut: Bool = true) {
+              undoShortcut: Bool = true, escapeCancels: Bool = true) {
         workingText = style == .working ? text : ""
         shownPercent = -1
         action = onClick
@@ -58,7 +59,8 @@ final class ToastController {
         } else {
             UndoKey.shared.unregister()
         }
-        hint = onClick == nil ? nil : style == .working ? .cancel : style == .done ? .reveal : nil
+        hint = onClick == nil ? nil : style == .working ? (escapeCancels ? .cancel : .clickToCancel)
+            : style == .done ? .reveal : nil
         render(text, style: style)
 
         hideTask?.cancel()
@@ -118,7 +120,11 @@ final class ToastController {
 }
 
 enum ToastHint {
-    case cancel, reveal
+    /// "Esc or click to cancel" (just "Click to cancel" with Esc switched off).
+    case cancel
+    /// "Click to cancel": a folder rule's run, which doesn't take Esc from the app in front.
+    case clickToCancel
+    case reveal
 }
 
 /// Takes the clicks for the whole toast (the SwiftUI content only draws), including the first click into a panel of
@@ -194,8 +200,8 @@ struct ToastView: View {
                 .frame(maxWidth: 420, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             switch hint {
-            case .cancel:
-                Text(Prefs.escapeCancels ? "Esc or click to cancel" : "Click to cancel")
+            case .cancel, .clickToCancel:
+                Text(hint == .cancel && Prefs.escapeCancels ? "Esc or click to cancel" : "Click to cancel")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)

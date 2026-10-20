@@ -390,8 +390,9 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - **Running:** `RuleRunner.run` → `convertAll` / `runAll` (documents and PDFs in the isolated `konvert-cli` child, 4 at
   once, progress for a single file), into the output folder (made when needed). With "move the original to the Trash",
   only originals whose item made a file go, in one `TrashCan.recycle` (`NSWorkspace.recycle` in the app), after the run
-  and only if it wasn't cancelled. In the app a rule batch is a job like a drop: working toast with progress, Esc or a
-  click cancels.
+  and only if it wasn't cancelled. In the app a rule batch is a job like a drop: working toast with progress, a click on it
+  or the menu's Cancel stops it. It doesn't register the Esc hot key (a rule runs unasked; Esc belongs to the app in
+  front), unless a drop of Jonas's own is running at the same time.
 - **Undo:** the entries carry `rule` and `trashedInputs` (original path, Trash path, identity in the Trash); both are
   optional in the JSON, so older lines read as before. `HistoryUndo.undo` moves the outputs to the Trash as for any run
   and puts each trashed original back if it's still in the Trash as it was and its old place is free (else it's named
