@@ -379,8 +379,9 @@ final class WheelView: NSView {
                           size: fontSize, weight: .semibold,
                           alpha: isUnavailable ? 0.3 : index == highlighted ? 1 : 0.9, maxWidth: labelWidth)
                 if clickMode, let digit = WheelPicker.digitLabel(of: index) {
-                    // The key that picks this slice, near the slice's inner edge.
-                    let radius = ring.innerRadius + 11
+                    // The key that picks this slice, near the slice's inner edge; closer to it on two rings, where the
+                    // rings are thinner and two-line labels (T17q's PDF tools: "Split pages") would run into it.
+                    let radius = ring.innerRadius + (layout.rings.count > 1 ? 6 : 11)
                     drawLabel(digit, at: CGPoint(x: center.x + cos(mid) * radius, y: center.y + sin(mid) * radius),
                               size: 10, weight: .bold,
                               alpha: isUnavailable ? 0.15 : index == highlighted ? 0.85 : 0.4)

@@ -12,14 +12,18 @@ public struct ChildResult: Codable, Sendable, Equatable {
     public var text: String?
     /// The failure was `ConversionError.nothingToGain` (already small enough, no QR code, ...), not a bug.
     public var skipped: Bool?
+    /// A tool's note on its file ("removed 2 of 10 pages"), `ToolOutcome.noted`.
+    public var note: String?
 
-    public init(ok: Bool, output: String? = nil, error: String? = nil, ms: Int = 0, text: String? = nil, skipped: Bool? = nil) {
+    public init(ok: Bool, output: String? = nil, error: String? = nil, ms: Int = 0, text: String? = nil, skipped: Bool? = nil,
+                note: String? = nil) {
         self.ok = ok
         self.output = output
         self.error = error
         self.ms = ms
         self.text = text
         self.skipped = skipped
+        self.note = note
     }
 
     /// The JSON line for a failed conversion or tool run.

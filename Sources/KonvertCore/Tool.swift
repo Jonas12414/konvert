@@ -1,10 +1,25 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// What a tool hands back: a new file (in the work directory, placed by the registry) or text (Read QR).
+/// What a tool hands back: a new file or folder (in the work directory, placed by the registry), the same with a line
+/// for the toast ("removed 2 of 10 pages"), or text (Read QR).
 public enum ToolOutcome: Sendable, Equatable {
     case file(URL)
     case text(String)
+    /// A file or folder plus a short note the toast and the history show after its name.
+    case noted(URL, String)
+
+    /// The file or folder made, if any.
+    public var file: URL? {
+        switch self {
+        case .file(let url), .noted(let url, _): url
+        case .text: nil
+        }
+    }
+
+    public var note: String? {
+        if case .noted(_, let note) = self { note } else { nil }
+    }
 }
 
 public struct ToolRequest: Sendable {
@@ -18,7 +33,8 @@ public struct ToolRequest: Sendable {
 }
 
 /// One operation on a file: compress, resize, strip metadata, rotate, trim borders (the file keeps its kind), smaller
-/// PNG, read a QR code, recognize text (OCR: text, a searchable PDF), trim a clip (Trim…, with a window), change its speed.
+/// PNG, read a QR code, recognize text (OCR: text, a searchable PDF), trim a clip (Trim…, with a window), change its speed,
+/// and the PDF page chores (split, rotate 180°, remove blank pages, reverse, extract images).
 /// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
 /// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
 public protocol Tool: Sendable {
@@ -56,7 +72,12 @@ public final class ToolRegistry: Sendable {
         CompressTool(), SmallerPNGTool(),
         ResizeTool(.half), ResizeTool(.maxSide(2048)), ResizeTool(.maxSide(1080)),
         ResizeTool(.videoHeight(1080)), ResizeTool(.videoHeight(720)),
-        RotateTool(),
+        // PDFs: the page chores on the inner ring (Compress, Split, Rotate ↻, Rotate 180°, Remove blanks, Reverse),
+        // the rest outside. Split, Rotate 180°, Remove blanks, Reverse and Extract images take PDFs only.
+        SplitPagesTool(),
+        RotateTool(), RotateTool(.half),
+        RemoveBlankPagesTool(), ReversePagesTool(),
+        ExtractImagesTool(),
         StripMetadataTool(),
         TrimTool(),
         MediaTrimTool(), SpeedTool(0.5), SpeedTool(1.5), SpeedTool(2),
@@ -118,16 +139,14 @@ public final class ToolRegistry: Sendable {
         let request = ToolRequest(input: input,
                                   output: work.appendingPathComponent(baseName).appendingPathExtension(input.pathExtension),
                                   workDirectory: work, options: options)
-        switch try await tool.run(request) {
-        case .text(let text):
-            return .text(text)
-        case .file(let produced):
-            guard FileManager.default.fileExists(atPath: produced.path) else { throw ConversionError.encodeFailed(tool.name) }
-            try Task.checkCancellation() // the work folder (and the finished result in it) is deleted
-            let placed = try OutputNaming.place(produced, in: directory ?? input.deletingLastPathComponent(),
-                                                baseName: baseName + tool.nameSuffix, fileExtension: produced.pathExtension)
-            return .file(placed)
-        }
+        let outcome = try await tool.run(request)
+        guard let produced = outcome.file else { return outcome }
+        guard FileManager.default.fileExists(atPath: produced.path) else { throw ConversionError.encodeFailed(tool.name) }
+        try Task.checkCancellation() // the work folder (and the finished result in it) is deleted
+        // A folder (Split pages, Extract images) has no extension: "<name> pages".
+        let placed = try OutputNaming.place(produced, in: directory ?? input.deletingLastPathComponent(),
+                                            baseName: baseName + tool.nameSuffix, fileExtension: produced.pathExtension)
+        return outcome.note.map { .noted(placed, $0) } ?? .file(placed)
     }
 
     /// Like `run`, but PDFs (PDFKit can hang or crash on hostile files) go through a `konvert-cli tool ... --json`
@@ -150,7 +169,10 @@ public final class ToolRegistry: Sendable {
         let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout,
                                                                        label: input.lastPathComponent,
                                                                        progress: options.progress)
-        if let output = result.output { return .file(URL(fileURLWithPath: output)) }
+        if let output = result.output {
+            let url = URL(fileURLWithPath: output)
+            return result.note.map { .noted(url, $0) } ?? .file(url)
+        }
         if let text = result.text { return .text(text) }
         throw ConversionError.isolatedFailure(file: input.lastPathComponent, reason: "no result from converter")
     }
