@@ -8,15 +8,17 @@ import UniformTypeIdentifiers
 private let libreOfficeInstalled = OfficeConverter.isInstalled
 
 extension ConversionEngine {
-    /// `shared`, but LibreOffice may take 10 minutes instead of 2. The app's 120 s is a hang guard: on a loaded Mac, with
-    /// the suite's soffice runs in parallel, single runs took longer, and 3 tests failed on the guard, not on a result.
+    /// `shared`, but LibreOffice may take 15 minutes instead of 2. The app's 120 s is a hang guard: on a loaded Mac
+    /// single soffice runs took longer, and 3 tests failed on the guard, not on a result.
     static let patientOffice = standard(office: OfficeConverter(timeout: OfficeConverterTests.sofficeTimeout))
 }
 
-@Suite struct OfficeConverterTests {
+/// Every test that runs LibreOffice hangs off this suite (`WordToPDFTests`, `XLSXInLibreOfficeTests`), and it is
+/// serialized: seven soffice runs side by side on a loaded Mac starved each other, one took over 600 s.
+@Suite(.serialized) struct OfficeConverterTests {
     let engine = ConversionEngine.patientOffice
     /// Upper bound for one soffice run in the tests (a hang guard, not a speed budget).
-    static let sofficeTimeout: TimeInterval = 600
+    static let sofficeTimeout: TimeInterval = 900
 
     static let fodp = """
     <?xml version="1.0" encoding="UTF-8"?>
@@ -111,99 +113,101 @@ extension ConversionEngine {
     }
 }
 
-/// Word → PDF: LibreOffice's layout when it's installed, the TextKit layout otherwise or when it fails.
-@Suite struct WordToPDFTests {
-    let engine = ConversionEngine.patientOffice
+extension OfficeConverterTests {
+    /// Word → PDF: LibreOffice's layout when it's installed, the TextKit layout otherwise or when it fails.
+    @Suite struct WordToPDFTests {
+        let engine = ConversionEngine.patientOffice
 
-    /// Three pages (hard page breaks), an embedded PNG and a table, as a flat ODF text document.
-    static func fodt(imageBase64: String) -> String {
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.text">
-        <office:automatic-styles><style:style style:name="Break" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>
-        <office:body><office:text>
-        <text:p>Page 1 Konvert</text:p>
-        <text:p><draw:frame draw:name="picture" text:anchor-type="as-char" svg:width="4cm" svg:height="3cm"><draw:image><office:binary-data>\(imageBase64)</office:binary-data></draw:image></draw:frame></text:p>
-        <text:p text:style-name="Break">Page 2 Konvert</text:p>
-        <table:table table:name="Fruit"><table:table-column table:number-columns-repeated="2"/>
-        <table:table-row><table:table-cell office:value-type="string"><text:p>apples</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>3</text:p></table:table-cell></table:table-row>
-        <table:table-row><table:table-cell office:value-type="string"><text:p>pears</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>5</text:p></table:table-cell></table:table-row>
-        </table:table>
-        <text:p text:style-name="Break">Page 3 Konvert</text:p>
-        </office:text></office:body></office:document>
-        """
-    }
-
-    /// A DOCX written by AppKit, so it exists even without LibreOffice.
-    func appKitDOCX(_ text: String) throws -> URL {
-        let url = try Fixture.directory().appendingPathComponent("letter.docx")
-        let string = NSAttributedString(string: text)
-        try string.data(from: NSRange(location: 0, length: string.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
-            .write(to: url)
-        return url
-    }
-
-    func producer(_ document: PDFDocument) -> String {
-        document.documentAttributes?[PDFDocumentAttribute.producerAttribute] as? String ?? ""
-    }
-
-    func fakeSoffice(_ body: String) throws -> String {
-        let fake = try Fixture.directory().appendingPathComponent("soffice")
-        try Data("#!/bin/sh\n\(body)\n".utf8).write(to: fake)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        return fake.path
-    }
-
-    @Test(.enabled(if: libreOfficeInstalled)) func docxToPDFUsesLibreOfficeLayout() async throws {
-        let png = try Data(contentsOf: try Fixture.image(.png)).base64EncodedString()
-        let docx = try await OfficeConverterTests().makeOffice(Self.fodt(imageBase64: png), sourceExtension: "fodt", target: "docx")
-        #expect(engine.formats(for: [docx]).first == .pdf)
-        let document = try #require(PDFDocument(url: try await engine.convert(docx, to: .pdf)))
-        #expect(document.pageCount == 3)
-        #expect(producer(document).contains("LibreOffice"), "producer: \(producer(document))")
-        #expect(document.page(at: 1)?.string?.contains("apples") == true)
-        #expect(document.page(at: 2)?.string?.contains("Page 3 Konvert") == true)
-    }
-
-    @Test func missingLibreOfficeFallsBackToTextLayout() async throws {
-        let docx = try appKitDOCX("Fallback Konvert")
-        let converter = DocumentConverter(office: OfficeConverter(sofficePath: "/nonexistent/soffice"))
-        #expect(!converter.usesLibreOffice(for: .init(filenameExtension: "docx")!, to: .pdf))
-        let engine = ConversionEngine(converters: [converter, OfficeConverter(sofficePath: "/nonexistent/soffice")])
-        #expect(engine.formats(for: [docx]) == [.pdf, .rtf, .odt, .txt, .html])
-        let document = try #require(PDFDocument(url: try await engine.convert(docx, to: .pdf)))
-        #expect(document.string?.contains("Fallback Konvert") == true)
-        #expect(!producer(document).contains("LibreOffice"))
-    }
-
-    @Test func failingLibreOfficeFallsBackToTextLayout() async throws {
-        let docx = try appKitDOCX("Still converts")
-        let converter = DocumentConverter(office: OfficeConverter(sofficePath: try fakeSoffice("echo broken >&2; exit 1")))
-        #expect(converter.usesLibreOffice(for: .init(filenameExtension: "docx")!, to: .pdf))
-        let document = try #require(PDFDocument(url: try await ConversionEngine(converters: [converter]).convert(docx, to: .pdf)))
-        #expect(document.string?.contains("Still converts") == true)
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: docx.deletingLastPathComponent().path)
-        #expect(siblings.sorted() == ["letter.docx", "letter.pdf"])
-    }
-
-    @Test func onlyWordAndODTToPDFUseLibreOffice() throws {
-        let converter = DocumentConverter(office: OfficeConverter(sofficePath: try fakeSoffice("exit 0")))
-        for ext in ["docx", "doc", "odt"] {
-            #expect(converter.usesLibreOffice(for: UTTypeFor(ext), to: .pdf), "\(ext)")
-            #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .rtf), "\(ext)")
-            #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .txt), "\(ext)")
+        /// Three pages (hard page breaks), an embedded PNG and a table, as a flat ODF text document.
+        static func fodt(imageBase64: String) -> String {
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.text">
+            <office:automatic-styles><style:style style:name="Break" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>
+            <office:body><office:text>
+            <text:p>Page 1 Konvert</text:p>
+            <text:p><draw:frame draw:name="picture" text:anchor-type="as-char" svg:width="4cm" svg:height="3cm"><draw:image><office:binary-data>\(imageBase64)</office:binary-data></draw:image></draw:frame></text:p>
+            <text:p text:style-name="Break">Page 2 Konvert</text:p>
+            <table:table table:name="Fruit"><table:table-column table:number-columns-repeated="2"/>
+            <table:table-row><table:table-cell office:value-type="string"><text:p>apples</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>3</text:p></table:table-cell></table:table-row>
+            <table:table-row><table:table-cell office:value-type="string"><text:p>pears</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>5</text:p></table:table-cell></table:table-row>
+            </table:table>
+            <text:p text:style-name="Break">Page 3 Konvert</text:p>
+            </office:text></office:body></office:document>
+            """
         }
-        for ext in ["rtf", "md", "html", "txt", "swift"] {
-            #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .pdf), "\(ext)")
-        }
-    }
 
-    @Test(.enabled(if: libreOfficeInstalled)) func isolatedChildGetsTimeForLibreOfficeAndTheFallback() {
-        let base = ConversionEngine.isolatedTimeout
-        #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.docx"), to: .pdf, base: base)
-            == base + OfficeConverter.defaultTimeout)
-        #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.docx"), to: .rtf, base: base) == base)
-        #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.txt"), to: .pdf, base: base) == base)
+        /// A DOCX written by AppKit, so it exists even without LibreOffice.
+        func appKitDOCX(_ text: String) throws -> URL {
+            let url = try Fixture.directory().appendingPathComponent("letter.docx")
+            let string = NSAttributedString(string: text)
+            try string.data(from: NSRange(location: 0, length: string.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
+                .write(to: url)
+            return url
+        }
+
+        func producer(_ document: PDFDocument) -> String {
+            document.documentAttributes?[PDFDocumentAttribute.producerAttribute] as? String ?? ""
+        }
+
+        func fakeSoffice(_ body: String) throws -> String {
+            let fake = try Fixture.directory().appendingPathComponent("soffice")
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: fake)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            return fake.path
+        }
+
+        @Test(.enabled(if: libreOfficeInstalled)) func docxToPDFUsesLibreOfficeLayout() async throws {
+            let png = try Data(contentsOf: try Fixture.image(.png)).base64EncodedString()
+            let docx = try await OfficeConverterTests().makeOffice(Self.fodt(imageBase64: png), sourceExtension: "fodt", target: "docx")
+            #expect(engine.formats(for: [docx]).first == .pdf)
+            let document = try #require(PDFDocument(url: try await engine.convert(docx, to: .pdf)))
+            #expect(document.pageCount == 3)
+            #expect(producer(document).contains("LibreOffice"), "producer: \(producer(document))")
+            #expect(document.page(at: 1)?.string?.contains("apples") == true)
+            #expect(document.page(at: 2)?.string?.contains("Page 3 Konvert") == true)
+        }
+
+        @Test func missingLibreOfficeFallsBackToTextLayout() async throws {
+            let docx = try appKitDOCX("Fallback Konvert")
+            let converter = DocumentConverter(office: OfficeConverter(sofficePath: "/nonexistent/soffice"))
+            #expect(!converter.usesLibreOffice(for: .init(filenameExtension: "docx")!, to: .pdf))
+            let engine = ConversionEngine(converters: [converter, OfficeConverter(sofficePath: "/nonexistent/soffice")])
+            #expect(engine.formats(for: [docx]) == [.pdf, .rtf, .odt, .txt, .html])
+            let document = try #require(PDFDocument(url: try await engine.convert(docx, to: .pdf)))
+            #expect(document.string?.contains("Fallback Konvert") == true)
+            #expect(!producer(document).contains("LibreOffice"))
+        }
+
+        @Test func failingLibreOfficeFallsBackToTextLayout() async throws {
+            let docx = try appKitDOCX("Still converts")
+            let converter = DocumentConverter(office: OfficeConverter(sofficePath: try fakeSoffice("echo broken >&2; exit 1")))
+            #expect(converter.usesLibreOffice(for: .init(filenameExtension: "docx")!, to: .pdf))
+            let document = try #require(PDFDocument(url: try await ConversionEngine(converters: [converter]).convert(docx, to: .pdf)))
+            #expect(document.string?.contains("Still converts") == true)
+            let siblings = try FileManager.default.contentsOfDirectory(atPath: docx.deletingLastPathComponent().path)
+            #expect(siblings.sorted() == ["letter.docx", "letter.pdf"])
+        }
+
+        @Test func onlyWordAndODTToPDFUseLibreOffice() throws {
+            let converter = DocumentConverter(office: OfficeConverter(sofficePath: try fakeSoffice("exit 0")))
+            for ext in ["docx", "doc", "odt"] {
+                #expect(converter.usesLibreOffice(for: UTTypeFor(ext), to: .pdf), "\(ext)")
+                #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .rtf), "\(ext)")
+                #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .txt), "\(ext)")
+            }
+            for ext in ["rtf", "md", "html", "txt", "swift"] {
+                #expect(!converter.usesLibreOffice(for: UTTypeFor(ext), to: .pdf), "\(ext)")
+            }
+        }
+
+        @Test(.enabled(if: libreOfficeInstalled)) func isolatedChildGetsTimeForLibreOfficeAndTheFallback() {
+            let base = ConversionEngine.isolatedTimeout
+            #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.docx"), to: .pdf, base: base)
+                == base + OfficeConverter.defaultTimeout)
+            #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.docx"), to: .rtf, base: base) == base)
+            #expect(ConversionEngine.isolationTimeout(for: URL(fileURLWithPath: "/x/a.txt"), to: .pdf, base: base) == base)
+        }
     }
 }
 

@@ -131,16 +131,6 @@ import UniformTypeIdentifiers
         #expect(FileSize.total(of: png) > 1000)
     }
 
-    /// The existing LibreOffice path for XLSX → PDF stays, and LibreOffice reads our workbook.
-    @Test(.enabled(if: OfficeConverter.isInstalled)) func libreOfficeReadsOurXLSX() async throws {
-        let engine = ConversionEngine.patientOffice
-        let xlsx = try await engine.convert(try write(Self.plainCSV, as: "csv"), to: .xlsx)
-        let pdf = try await engine.convert(xlsx, to: .pdf)
-        let text = try #require(PDFDocument(url: pdf)?.string)
-        #expect(text.contains("Müller"))
-        #expect(text.contains("Zürich"))
-    }
-
     @Test func multiSheetWorkbookBecomesAFolderPerFormat() async throws {
         let xlsx = try Fixture.directory().appendingPathComponent("Book.xlsx")
         try XLSX.write([Table(name: "Umsatz 2026", rows: [["a", "b"], ["1", "2"]]),
@@ -290,5 +280,21 @@ import UniformTypeIdentifiers
         let zip = try await engine.convertIsolated(csv, to: .zip, tool: script.path, timeout: 5)
         #expect(zip.lastPathComponent == "data.csv.zip")
         await #expect(throws: ConversionError.self) { _ = try await engine.convertIsolated(csv, to: .xlsx, tool: script.path, timeout: 5) }
+    }
+}
+
+extension OfficeConverterTests {
+    /// With the other LibreOffice tests, which run one at a time.
+    @Suite struct XLSXInLibreOfficeTests {
+        /// The existing LibreOffice path for XLSX → PDF stays, and LibreOffice reads our workbook.
+        @Test(.enabled(if: OfficeConverter.isInstalled)) func libreOfficeReadsOurXLSX() async throws {
+            let engine = ConversionEngine.patientOffice
+            let csv = try DataConverterTests().write(DataConverterTests.plainCSV, as: "csv")
+            let xlsx = try await engine.convert(csv, to: .xlsx)
+            let pdf = try await engine.convert(xlsx, to: .pdf)
+            let text = try #require(PDFDocument(url: pdf)?.string)
+            #expect(text.contains("Müller"))
+            #expect(text.contains("Zürich"))
+        }
     }
 }

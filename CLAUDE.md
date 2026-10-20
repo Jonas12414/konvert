@@ -236,9 +236,11 @@ ships without module files here.
   cancels inside the first progress report), poll with a generous bound, or make the slow path last minutes and put a
   `.timeLimit` on the test (`exec sleep 600` fakes: `exec`, so the kill leaves no orphan). Count what happened (pages,
   clip progress), not seconds. Speed budgets (10 MB CSV → PDF < 30 s, ffmpeg killed < 4 s after a cancel) only run with
-  `KONVERT_PERF=1 Scripts/test.sh` (`Fixture.checksPerformance`). LibreOffice tests use `ConversionEngine.patientOffice`
-  (600 s per soffice run instead of the app's 120 s hang guard). Test fakes deliver on a queue of their own, never
-  `DispatchQueue.global()`: the parallel suite leaves that pool without a thread for seconds.
+  `KONVERT_PERF=1 Scripts/test.sh` (`Fixture.checksPerformance`). Every test that runs LibreOffice hangs off the
+  serialized `OfficeConverterTests` (seven soffice runs side by side starved each other past 600 s) and uses
+  `ConversionEngine.patientOffice` (900 s per soffice run instead of the app's 120 s hang guard). Test fakes deliver
+  on a queue of their own, never `DispatchQueue.global()`: the parallel suite leaves that pool without a thread for
+  seconds.
 - New ffmpeg outputs are gated by `FFmpegCapabilities` (hidden when the encoder is missing) and tested with an injected
   list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
