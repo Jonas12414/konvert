@@ -42,8 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model?.droppedOnMenuBarIcon(urls, mode: mode, iconFrame: iconFrame)
         }
         menuBarDrop.start()
-        // T17u: the welcome, once per version family (menu bar → Show Welcome Again… any time).
-        HelpWindows.shared.showWelcomeIfFirstRun()
+        // T17u/T17w: the welcome on a first install (once per version family), What's new once after an update
+        // (menu bar → Show Welcome Again… / About Konvert any time).
+        HelpWindows.shared.showAtLaunch()
     }
 }
 
@@ -101,6 +102,7 @@ struct MenuContent: View {
         // T17u: the cheat sheet (from the catalogs) and the first-run welcome.
         Button("How to use Konvert…") { HelpWindows.shared.showCheatSheet() }
         Button("Show Welcome Again…") { HelpWindows.shared.showWelcome() }
+        Button("About Konvert") { HelpWindows.shared.showAbout() }
         Divider()
         Button("Settings…") {
             NSApp.activate()

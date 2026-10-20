@@ -198,6 +198,11 @@ enum UISnapshot {
     }
 
     static func render(into folder: URL) {
+        // T17w: KONVERT_UI_SNAPSHOT_ONLY=release draws just the About and What's new windows (seconds, no media).
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "release" {
+            writeRelease(to: folder)
+            return
+        }
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         // One file: the labels the app's wheel shows for one ("Scan → searchable PDF", T17v).
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map { $0.label(for: 1) }
@@ -365,6 +370,64 @@ enum UISnapshot {
         writeRename(to: folder)
         writeWheelSettings(to: folder)
         writeWelcome(to: folder)
+        writeRelease(to: folder)
+    }
+
+    // MARK: About and What's new (T17w)
+
+    /// The About window as a packaged build would show it (version resolved from this checkout's git like
+    /// `Scripts/package_app.sh` does, the repo's LICENSES/ with the placeholder source offer URL, FFmpeg's licence text
+    /// open), the debug binary's About, and the What's new window for the VERSION file's changelog section, plain and
+    /// on an update into a new version family. about.txt has the version, the notices and the user-facing bullets.
+    private static func writeRelease(to folder: URL) {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        func git(_ arguments: [String]) -> String? {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-C", root.path] + arguments
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return nil }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return process.terminationStatus == 0 && !text.isEmpty ? text : nil
+        }
+        let versionFile = try? String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8)
+        let version = ReleaseVersion.resolve(describe: git(["describe", "--tags", "--long", "--dirty", "--match", "v[0-9]*"]),
+                                             commitCount: git(["rev-list", "--count", "HEAD"]).flatMap { Int($0) },
+                                             fallbackFile: versionFile)
+        let info = AppInfo(version: version.marketing, build: version.build, describe: version.describe,
+                           commit: git(["rev-parse", "--short", "HEAD"]), copyright: "© 2026 Jonas Jancke")
+        let sourceOffer = "https://example.invalid/konvert/source"
+        let notices = LicenseNotices.load(from: root.appendingPathComponent("LICENSES", isDirectory: true),
+                                          sourceOfferURL: sourceOffer)
+        let changelog = (try? String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)) ?? ""
+        let section = Changelog.section(for: version.marketing, in: changelog)
+        let icon = NSImage(contentsOf: root.appendingPathComponent("Resources/AppIcon.png"))
+        writeHosted(AboutView(info: info, notices: notices, hasWhatsNew: section != nil, scrolls: false,
+                              expanded: Set(notices.prefix(1).map(\.id)), icon: icon).windowBackground,
+                    to: folder, as: "about")
+        writeHosted(AboutView(info: AppInfo(), notices: [], scrolls: false).windowBackground, to: folder, as: "about-dev-build")
+        if let section {
+            writeHosted(WhatsNewView(version: version.marketing, section: section, scrolls: false, icon: icon).windowBackground,
+                        to: folder, as: "whats-new")
+            writeHosted(WhatsNewView(version: version.marketing, section: section, offerWelcome: true, scrolls: false,
+                                     icon: icon).windowBackground,
+                        to: folder, as: "whats-new-new-family")
+        }
+        var lines = ["version: \(version.marketing) (\(version.build)) · \(version.describe)"
+                     + (version.isRelease ? "" : " · not a release build"),
+                     "about: \(info.versionLine) · \(info.detailLine ?? "-")", "",
+                     "licence notices (\(root.lastPathComponent)/LICENSES, source offer \(sourceOffer)):"]
+        lines += notices.map { "  \($0.component) — \($0.license)" + ($0.appliesTo.isEmpty ? "" : " · bundled as "
+                                                                       + $0.appliesTo.joined(separator: ", ")) }
+        lines += ["", "what's new in \(version.marketing): \(section.map { "\($0.items.count) items" } ?? "no section")"]
+        lines += (section?.items ?? []).map { "  • " + Changelog.userFacing($0) }
+        try? (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("about.txt"), atomically: true,
+                                                         encoding: .utf8)
     }
 
     // MARK: Welcome and How to use (T17u)
@@ -896,4 +959,9 @@ private struct RenameSnapshotTrash: TrashCan {
     func recycle(_ urls: [URL]) async -> TrashResult {
         TrashResult(moved: [:], error: "the rename snapshot never trashes anything")
     }
+}
+
+private extension View {
+    /// Hosted views draw on a transparent window: give the snapshot the window's own background.
+    var windowBackground: some View { background(Color(nsColor: .windowBackgroundColor)) }
 }
