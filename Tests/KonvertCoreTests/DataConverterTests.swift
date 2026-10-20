@@ -122,9 +122,10 @@ import UniformTypeIdentifiers
         try await Tools.run(ArchiveConverter.tarPath, ["-xf", xlsx.path, "-C", parts.path], environment: SafeExtraction.environment)
         let xmlFiles = listing.split(separator: "\n").map { parts.appendingPathComponent(String($0)).path }
         try await Tools.run("/usr/bin/xmllint", ["--noout"] + xmlFiles, timeout: 30)
-        // Quick Look renders a thumbnail (it hangs instead on a broken workbook, so the timeout is the failure).
+        // Quick Look renders a thumbnail (it hangs instead on a broken workbook, so the timeout is the failure; generous,
+        // because it's a hang guard and a loaded Mac is slow to start Quick Look).
         let thumbnails = try Fixture.directory()
-        try await Tools.run("/usr/bin/qlmanage", ["-t", "-s", "256", "-o", thumbnails.path, xlsx.path], timeout: 45)
+        try await Tools.run("/usr/bin/qlmanage", ["-t", "-s", "256", "-o", thumbnails.path, xlsx.path], timeout: 120)
         let png = thumbnails.appendingPathComponent("data.xlsx.png")
         #expect(FileManager.default.fileExists(atPath: png.path))
         #expect(FileSize.total(of: png) > 1000)
@@ -132,6 +133,7 @@ import UniformTypeIdentifiers
 
     /// The existing LibreOffice path for XLSX → PDF stays, and LibreOffice reads our workbook.
     @Test(.enabled(if: OfficeConverter.isInstalled)) func libreOfficeReadsOurXLSX() async throws {
+        let engine = ConversionEngine.patientOffice
         let xlsx = try await engine.convert(try write(Self.plainCSV, as: "csv"), to: .xlsx)
         let pdf = try await engine.convert(xlsx, to: .pdf)
         let text = try #require(PDFDocument(url: pdf)?.string)

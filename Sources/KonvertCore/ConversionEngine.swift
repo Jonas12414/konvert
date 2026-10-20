@@ -5,10 +5,15 @@ import UniformTypeIdentifiers
 public final class ConversionEngine: Sendable {
     /// Data and subtitles first, so a CSV's wheel starts with XLSX/JSON (not PDF) and XLSX → CSV is ours (every sheet),
     /// not LibreOffice's (first sheet only). Archives last: their pack formats are added by `packFormats(for:)`.
-    public static let shared = ConversionEngine(converters: [
-        DataConverter(), SubtitleConverter(), ImageConverter(), DocumentConverter(), PDFConverter(), MediaConverter(),
-        OfficeConverter(), ArchiveConverter(),
-    ])
+    public static let shared = standard()
+
+    /// The app's converters, with `office` for decks, sheets and Word → PDF (tests give LibreOffice more time).
+    public static func standard(office: OfficeConverter = OfficeConverter()) -> ConversionEngine {
+        ConversionEngine(converters: [
+            DataConverter(), SubtitleConverter(), ImageConverter(), DocumentConverter(office: office), PDFConverter(),
+            MediaConverter(), office, ArchiveConverter(),
+        ])
+    }
 
     private let converters: [any Converter]
 

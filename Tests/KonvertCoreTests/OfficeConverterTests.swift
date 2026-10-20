@@ -7,8 +7,16 @@ import UniformTypeIdentifiers
 
 private let libreOfficeInstalled = OfficeConverter.isInstalled
 
+extension ConversionEngine {
+    /// `shared`, but LibreOffice may take 10 minutes instead of 2. The app's 120 s is a hang guard: on a loaded Mac, with
+    /// the suite's soffice runs in parallel, single runs took longer, and 3 tests failed on the guard, not on a result.
+    static let patientOffice = standard(office: OfficeConverter(timeout: OfficeConverterTests.sofficeTimeout))
+}
+
 @Suite struct OfficeConverterTests {
-    let engine = ConversionEngine.shared
+    let engine = ConversionEngine.patientOffice
+    /// Upper bound for one soffice run in the tests (a hang guard, not a speed budget).
+    static let sofficeTimeout: TimeInterval = 600
 
     static let fodp = """
     <?xml version="1.0" encoding="UTF-8"?>
@@ -37,7 +45,7 @@ private let libreOfficeInstalled = OfficeConverter.isInstalled
         let profile = dir.appendingPathComponent("lo-profile")
         try await Tools.run(OfficeConverter.sofficeDefaultPath,
                             ["-env:UserInstallation=\(profile.absoluteString)", "--headless", "--norestore",
-                             "--convert-to", target, "--outdir", out.path, flat.path], timeout: 120)
+                             "--convert-to", target, "--outdir", out.path, flat.path], timeout: Self.sofficeTimeout)
         return out.appendingPathComponent("fixture").appendingPathExtension(target)
     }
 
@@ -90,23 +98,22 @@ private let libreOfficeInstalled = OfficeConverter.isInstalled
         #expect(!siblings.contains { $0.contains("lock") || $0.contains("lo-profile") })
     }
 
-    @Test func timeoutGivesUpOnAHangingSoffice() async throws {
+    /// The fake soffice would hang for 10 minutes: returning within the time limit means the 1 s timeout killed it.
+    @Test(.timeLimit(.minutes(1))) func timeoutGivesUpOnAHangingSoffice() async throws {
         let dir = try Fixture.directory()
         let fake = dir.appendingPathComponent("soffice")
-        try Data("#!/bin/sh\nsleep 30\n".utf8).write(to: fake)
+        try Data("#!/bin/sh\nexec sleep 600\n".utf8).write(to: fake)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         let input = dir.appendingPathComponent("x.xlsx")
         try Data().write(to: input)
         let engine = ConversionEngine(converters: [OfficeConverter(sofficePath: fake.path, timeout: 1)])
-        let start = Date()
         await #expect(throws: ConversionError.self) { _ = try await engine.convert(input, to: .pdf) }
-        #expect(Date().timeIntervalSince(start) < 10)
     }
 }
 
 /// Word → PDF: LibreOffice's layout when it's installed, the TextKit layout otherwise or when it fails.
 @Suite struct WordToPDFTests {
-    let engine = ConversionEngine.shared
+    let engine = ConversionEngine.patientOffice
 
     /// Three pages (hard page breaks), an embedded PNG and a table, as a flat ODF text document.
     static func fodt(imageBase64: String) -> String {

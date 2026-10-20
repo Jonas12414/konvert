@@ -24,6 +24,7 @@ Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 ## Build / run / test (no Xcode, SwiftPM only)
 ```bash
 Scripts/test.sh                 # Swift Testing suite
+KONVERT_PERF=1 Scripts/test.sh  # the same plus the speed budgets (quiet Mac only)
 Scripts/run.sh                  # package build/Konvert.app (ad-hoc signed) + relaunch
 Scripts/install.sh              # package + install to /Applications + relaunch (needed for open-at-login)
 Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
@@ -230,6 +231,14 @@ ships without module files here.
   T17s's `RenameTests` is its own `.serialized` suite: it renames files on disk but never encodes media.
 - Rename (T17s) never overwrites and never deletes: `FileManager.moveItem` within the file's folder only, through
   `RenameBatch`; Undo renames back, it doesn't use the Trash.
+- No test races a wall clock (T17r): a loaded Mac misses any budget now and then, and the red runs hid real failures.
+  Wait for the event instead (`PromisedDrop.Deadline` that passes on the fixture's delivery, `CancelOnFirstProgress`
+  cancels inside the first progress report), poll with a generous bound, or make the slow path last minutes and put a
+  `.timeLimit` on the test (`exec sleep 600` fakes: `exec`, so the kill leaves no orphan). Count what happened (pages,
+  clip progress), not seconds. Speed budgets (10 MB CSV → PDF < 30 s, ffmpeg killed < 4 s after a cancel) only run with
+  `KONVERT_PERF=1 Scripts/test.sh` (`Fixture.checksPerformance`). LibreOffice tests use `ConversionEngine.patientOffice`
+  (600 s per soffice run instead of the app's 120 s hang guard). Test fakes deliver on a queue of their own, never
+  `DispatchQueue.global()`: the parallel suite leaves that pool without a thread for seconds.
 - New ffmpeg outputs are gated by `FFmpegCapabilities` (hidden when the encoder is missing) and tested with an injected
   list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.

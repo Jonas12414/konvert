@@ -243,6 +243,48 @@ enum OCRFixture {
     }
 }
 
+/// Cancels a task from its own progress callback at the first report, on whatever thread reports it: right then, not
+/// whenever the test's sleeping task gets a thread on a busy Mac. Counts the reports, before and after the cancel.
+final class CancelOnFirstProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancel: (@Sendable () -> Void)?
+    private var cancelled = false
+    private var count = 0
+    private var late = 0
+    private var highest = 0.0
+    private var cancelTime: ContinuousClock.Instant?
+
+    var reports: Int { lock.withLock { count } }
+    var cancelledAt: ContinuousClock.Instant? { lock.withLock { cancelTime } }
+    /// Reports that came after the cancel.
+    var reportsAfterCancel: Int { lock.withLock { late } }
+    var highestProgress: Double { lock.withLock { highest } }
+
+    func progress(_ value: Double) {
+        let fire = lock.withLock { () -> (@Sendable () -> Void)? in
+            count += 1
+            highest = max(highest, value)
+            if cancelled { late += 1 }
+            guard !cancelled, let cancel else { return nil } // no task yet: `watch` cancels it
+            cancelled = true
+            cancelTime = .now
+            return cancel
+        }
+        fire?()
+    }
+
+    func watch<Success: Sendable, Failure: Error>(_ task: Task<Success, Failure>) {
+        let fire = lock.withLock { () -> Bool in
+            cancel = { task.cancel() }
+            guard count > 0, !cancelled else { return false }
+            cancelled = true
+            cancelTime = .now
+            return true
+        }
+        if fire { task.cancel() }
+    }
+}
+
 final class ProgressLog: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Double] = []
@@ -461,15 +503,16 @@ final class ProgressLog: @unchecked Sendable {
         #expect(text.contains("Zählerstände") && text.contains("already has a text layer"))
     }
 
-    @Test func cancellingStopsBetweenPages() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingStopsBetweenPages() async throws {
         let scan = try OCRFixture.pdf(Array(repeating: .scanned(OCRFixture.letter), count: 8), name: "Lang", in: try Fixture.directory())
         let registry = registry
-        let task = Task { try await registry.run(SearchablePDFTool(), on: scan) }
-        try await Task.sleep(for: .milliseconds(300))
-        let start = Date()
-        task.cancel()
+        let canceller = CancelOnFirstProgress()
+        let task = Task { try await registry.run(SearchablePDFTool(), on: scan, options: .init(progress: canceller.progress)) }
+        canceller.watch(task)
         await #expect(throws: CancellationError.self) { _ = try await task.value }
-        #expect(Date().timeIntervalSince(start) < 3, "should stop within a page or so")
+        // Cancelled when the first page was done: the other workers' pages may still finish (one each), no new page
+        // starts. Counted in pages, not seconds, so a loaded Mac can't fail it.
+        #expect(canceller.reports <= OCR.maxWorkers, "\(canceller.reports) of 8 pages after the cancel")
         #expect(try FileManager.default.contentsOfDirectory(atPath: scan.deletingLastPathComponent().path) == ["Lang.pdf"])
     }
 
@@ -548,29 +591,28 @@ final class ProgressLog: @unchecked Sendable {
         return script.path
     }
 
-    @Test func childProgressReachesTheCallerAndKeepsItAlive() async throws {
+    @Test(.timeLimit(.minutes(1))) func childProgressReachesTheCallerAndKeepsItAlive() async throws {
         let pdf = try ToolFixture.scanPDF()
-        // Reports a page every 0.4 s for 2 s: longer than the 1 s timeout, but never quiet for that long.
+        // Reports a sixteenth every 0.2 s for 3.2 s: longer than the 2 s timeout, but never quiet for that long. Each gap
+        // leaves 1.8 s of slack (0.4 s against 1 s left 0.6 s, too little on a loaded Mac).
         let child = try fakeChild("""
-            for p in 0.2 0.4 0.6 0.8 1; do sleep 0.4; echo "{\\"progress\\":$p}"; done
-            echo '{"ok":true,"output":"/tmp/x (OCR).pdf","ms":2000}'
+            for p in $(seq 0.0625 0.0625 1); do sleep 0.2; echo "{\\"progress\\":$p}"; done
+            echo '{"ok":true,"output":"/tmp/x (OCR).pdf","ms":3200}'
             """)
         let progress = ProgressLog()
         let outcome = try await registry.runIsolated(SearchablePDFTool(), on: pdf, options: .init(progress: { progress.record($0) }),
-                                                     helper: child, timeout: 1)
+                                                     helper: child, timeout: 2)
         #expect(outcome == .file(URL(fileURLWithPath: "/tmp/x (OCR).pdf")))
-        #expect(progress.all == [0.2, 0.4, 0.6, 0.8, 1])
+        #expect(progress.all == (1...16).map { Double($0) / 16 })
 
-        // Quiet for longer than the timeout: killed.
-        let stuck = try fakeChild(#"echo '{"progress":0.5}'; sleep 20; echo '{"ok":true,"output":"/tmp/y.pdf","ms":1}'"#)
-        let start = Date()
+        // Quiet for longer than the timeout: killed. It would hang for 10 minutes, so the time limit is the bound.
+        let stuck = try fakeChild(#"echo '{"progress":0.5}'; exec sleep 600"#)
         do {
             _ = try await registry.runIsolated(SearchablePDFTool(), on: pdf, helper: stuck, timeout: 1)
             Issue.record("expected a timeout")
         } catch {
             #expect(error.localizedDescription == "Couldn't convert scan.pdf (took too long)")
         }
-        #expect(Date().timeIntervalSince(start) < 8)
     }
 
     @Test func childResultWithLongUnicodeTextSurvivesThePipe() async throws {
