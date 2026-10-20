@@ -157,7 +157,8 @@ struct MediaConverterTests {
         let registry = ToolRegistry.shared
         let tools = registry.tools(for: [url]).map(\.id)
         #expect(!tools.isEmpty)
-        #expect(await registry.unavailableTools(for: [url]).keys.sorted() == tools.sorted())
+        // Every tool but Rename… (T17s), which doesn't care about the picture.
+        #expect(await registry.unavailableTools(for: [url]).keys.sorted() == tools.filter { $0 != "rename" }.sorted())
         #expect(await registry.unavailableTools(for: [movie]).isEmpty)
     }
 

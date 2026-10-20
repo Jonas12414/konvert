@@ -362,12 +362,12 @@ extension MediaToolTests {
             let b = try await Self.numberedClip("b.mov", seconds: 1, in: dir)
             let one = registry.tools(for: [a]).map(\.id)
             #expect(one == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata",
-                            "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x"])
+                            "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x", "rename"])
             #expect(one.count <= 10) // one ring
             let two = registry.tools(for: [a, b]).map(\.id)
             #expect(!two.contains("trim-media") && two.contains("speed-2x"))
             #expect(registry.tools(for: [try await Self.tone("t.mp3", codec: ["-c:a", "libmp3lame"])]).map(\.id)
-                == ["strip-metadata", "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x"])
+                == ["strip-metadata", "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x", "rename"])
             #expect(!registry.tools(forTypes: [.quickTimeMovie]).map(\.id).contains("trim-media"))
             #expect(!RuleActions.tools().map(\.id).contains("trim-media"))
             #expect(RuleActions.tools().map(\.id).contains("speed-2x"))

@@ -14,6 +14,10 @@ Trim… and Speed (T17p): ⇧⌥ on one video/audio file → "Trim…" opens a t
 frame keys, fast keyframe copy or exact re-encode) → `<name> (trimmed).<ext>`; "Speed 0.5×/1.5×/2×" retimes with pitch kept.
 PDF page tools (T17q): ⇧⌥ on a PDF → Split pages (`<name> pages/`), Rotate 180°, Remove blank pages (toast "removed N of
 M pages"), Reverse pages, Extract images (`<name> images/`, JPEG streams as-is, else PNG; no images → pages at 300 dpi).
+Rename… (T17s): ⇧⌥ on any selection → one window with a live preview (template `{date:yyyy-MM-dd} Lisbon {n:2}`, find &
+replace with regex, case; extension keep/lowercase/change); conflicts and invalid names in red block Rename until fixed
+or numbered " 2"; never overwrites; the batch is one history entry whose Undo renames everything back. Also
+`konvert-cli rename` and a folder-rule action ("Scan {date} {n:2}").
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -48,6 +52,13 @@ KONVERT_PDFTOOLS_SAMPLES=<dir> Scripts/test.sh --filter writesPDFToolSamplesWhen
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool remove-blank scan.pdf   # T17q; also split-pages, rotate-180,
 #   reverse-pages, extract-images. Tools with a note print it after the path ("removed 4 of 10 pages"); --json adds "note".
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli rename *.jpg --template '{date} Lisbon {n:2}' --sort date --dry-run
+#   T17s: the preview table (old → new, date + source, ✗ taken/invalid); without --dry-run it renames (exit 1 while
+#   anything is red; --number-conflicts adds " 2"). --find/--replace [--regex] [--case-sensitive], --case lower|upper|
+#   title|sentence [--trim] [--underscores], --ext keep|lower|<ext>, --start, --locale, --json. `watch <dir> --rename '<t>'`.
+KONVERT_RENAME_SAMPLES=<dir> Scripts/test.sh --filter writesRenameSamplesWhenAsked   # T17s: EXIF photos, dated scans
+#   The snapshot also draws rename-*.png (template with a taken name, numbered, regex, case, invalid, two folders),
+#   rule-editor-rename.png, and writes rename-preview.txt + rename-undo.txt (a real rename + Undo in a temp folder).
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]   # T17p: prints the result
 #   and where it really starts (fast: the keyframe at or before --in); `tool speed-0.5x|speed-1.5x|speed-2x clip.mov`
 #   The snapshot also draws trim-video-fast.png, trim-video-exact.png, trim-audio.png (generated clips) and writes
@@ -191,7 +202,20 @@ ships without module files here.
   ICCBased/Indexed/named), /Decode, ImageMask, /SMask → alpha → PNG)). `ToolOutcome.noted(URL, String)` (`file`, `note`)
   carries a note: `ChildResult.note`, `BatchResult.notes`, `BatchItem.note` → `HistoryEntry.message`, the app toast and
   `RuleRun.toast` (one file), the CLI and matrix. `RuleMatcher.outputExists` knows folder outputs. A PDF's ⇧⌥ wheel has
-  13 slices (two rings, page chores inside). See docs/PLAN.md "PDF page tools (T17q)".
+  14 slices since T17s's Rename… (two rings, page chores inside). See docs/PLAN.md "PDF page tools (T17q)".
+- T17s Rename… (`Rename/`, Core, UI-free): `RenameSpec` (mode template/replace/case, sort, extension handling,
+  `numberConflicts`; Codable) + `RenameText` (replace, case), `RenameTemplate` (tokens `{name} {n} {n:3} {date[:fmt]}
+  {time[:fmt]} {ext} {folder}`, `{{ }}`; `Formatters`: Gregorian, injected locale/time zone), `CaptureDate` (EXIF →
+  QuickTime → PDF /CreationDate → file creation), `RenamePlan` (`RenameItem` (folder/package aware base name and
+  extension, date), `RenameValidation`, `RenameRow` (invalid / conflict), `make` with injected `exists`, APFS-style
+  keys, chains/swaps/case-only free, " 2" numbering), `RenameBatch` (`apply`: `moveItem` only, blocked targets
+  checked first, two phases via hidden temp names, rollback on failure; `entry` = one history entry with
+  `HistoryEntry.renamed`) and `RenameTool` (`rename`: interactive, `opensForSelection`, `takesAnyFile`; new `Tool`
+  requirements with defaults). `HistoryUndo` renames back (identity-checked, never the Trash); `UndoReport.renamedBack`.
+  Rules: `RuleActions.rename` + `FolderRule.renameTemplate`, `RuleRunner.rename` (in place, next free `{n}`), `LoopGuard`
+  remembers rule renames. App: `RenameWindow.swift` (`RenameSession` @Observable: items, spec, plan rebuilt on every
+  change; `RenameWindowController`; `RenameView`, `RenamePreviewRow`), `AppModel.openRename`/`applyRename` (toast with
+  Undo + ⌘Z, history), `Prefs.renameSpec`, rule editor "Rename with a template". See docs/PLAN.md "Rename (T17s)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -203,6 +227,9 @@ ships without module files here.
   `partialDeliveryConvertsWhatArrived` miss its 2 s). T17m's suites hang off one serialized `SmallerFilesTests` with the
   lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.
   T17q's `PDFPageToolTests` hang off the serialized `ToolRegistryTests` (`extension ToolRegistryTests`).
+  T17s's `RenameTests` is its own `.serialized` suite: it renames files on disk but never encodes media.
+- Rename (T17s) never overwrites and never deletes: `FileManager.moveItem` within the file's folder only, through
+  `RenameBatch`; Undo renames back, it doesn't use the Trash.
 - New ffmpeg outputs are gated by `FFmpegCapabilities` (hidden when the encoder is missing) and tested with an injected
   list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
