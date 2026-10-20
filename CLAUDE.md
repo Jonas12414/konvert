@@ -8,6 +8,8 @@ Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click
 Every run is logged (T17n, `~/Library/Application Support/Konvert/history.jsonl`, last 200): the done toast offers Undo (also
 ⌘Z while it's up), which moves the run's outputs to the Trash, and the menu bar's Recent submenu lists the last 10 runs
 with Reveal in Finder, Undo and (failed runs) Retry.
+Folder rules (T17o, opt-in, none by default): Settings → Rules watches folders Jonas picks (FSEvents) and runs a format or
+tool on each new file that matches, with a toast (Undo button), history and "Rules: N active · Pause all" in the menu bar.
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -29,6 +31,13 @@ KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              
 #   T17n: toast-*-undo.png, menu-recent-*.png (drawn: AppKit menus can't be captured off screen), recent-menu.txt,
 #   toast-clicks.txt (synthetic clicks on the toast's Undo button and text, the ⌘Z key code of the current layout)
 KONVERT_HISTORY_FILE=<file> build/Konvert.app/Contents/MacOS/Konvert             # dev run with its own history file
+KONVERT_RULES_FILE=<file> build/Konvert.app/Contents/MacOS/Konvert               # T17o: dev run with its own rules.json
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli watch <temp folder> --to jpg --ext heic --seconds 20 --verbose
+#   T17o: one folder rule in the CLI (same watcher, settle, loop guard, runner; no history; --trash-into <dir> instead of
+#   the Trash). Refuses ~/Downloads, ~/Desktop, ~/Documents: test folders only.
+#   The snapshot also draws settings-rules-*.png, rule-editor-*.png, menu-rules-*.png, toast-rule-*.png, rules.txt.
+#   Snapshots run fine from the unpackaged $(Scripts/swift.sh build --show-bin-path)/Konvert (no Launch Services
+#   registration). Never use Scripts/run.sh in a worker: its pkill matches /Applications/Konvert.app too.
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
 KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked  # T17m: 3 screenshots, gradient, margins PNG/PDF, landscape JPG
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
@@ -119,6 +128,26 @@ ships without module files here.
   handler for Esc and `UndoKey` = ⌘Z by the layout's "z", registered only while an Undo toast is up), `Toast` (Undo
   button: `ToastView` reports its frame, `ToastClickView` routes the click), Settings → History. See docs/PLAN.md
   "History and Undo (T17n)".
+- T17o folder rules, `Rules/` (Core, UI-free): `FolderRule` (folder (canonical, `realpath`: FSEvents reports `/private/…`;
+  `resolvingSymlinksInPath`/`standardizedFileURL` strip `/private`), `RuleFilter` (kinds, extensions, comma-separated
+  case-insensitive globs via `fnmatch`), action = `HistoryEntry.Action` (format or tool id), `RuleOutput` (next to the
+  original / subfolder), on/off, only new files ("Date Added" ≥ creation), keep/trash original), `RuleActions` (formats
+  from the wheel catalog minus "1 PDF", tools minus the clipboard-only Read QR / Copy text), `RuleStore` (`rules.json`,
+  `{"version":1,"rules":[…]}`, 0600, temp + rename; unreadable → `setAside`), `SettleDetector` (size + mtime unchanged
+  2 s, not empty, no `.download/.crdownload/.part/…`, no dotfiles, not Finder's 1984-01-24 "copying" date; pure, fed
+  observations), `LoopGuard` (Konvert's outputs by path and device + inode, from the history and each run),
+  `RuleMatcher` (`RuleSkip`: not in folder / ignored / filter / madeByKonvert (guard or the tool's name suffix) /
+  inOutputFolder / notApplicable / alreadyConverted (its output already exists) / olderThanRule; `existingFiles` for "Run
+  on existing files now"), `RuleRunner` (`convertAll`/`runAll` into the output folder, then the originals of files that
+  worked to `TrashCan`, recorded in `HistoryEntry.trashedInputs` + `rule`; `RuleRun.toast`), `RuleWatcher` (FSEvents on
+  the enabled rules' folders, direct children only; settle → batch per folder (waits up to 5 s while others still
+  arrive) → one batch at a time through an injected runner, whose outputs enter the loop guard before the next look; a
+  file version runs once per rule; `hold` for power, `setRules([])` = watch nothing), `PowerPolicy`/`PowerState`
+  (IOKit power sources + Low Power Mode). App: `Rules.swift` (`RulesController`: store, watcher, Pause all in
+  `rulesPaused`, power poll every 60 s + `NSProcessInfoPowerStateDidChange`, counts; `RulesMenu`), `RulesSettings.swift`
+  (`RulesSettingsView`, `RuleRow`, `RuleDraft`, `RuleEditor`), `AppModel.runRule`/`finishRule` (a job like a drop:
+  progress, toast click cancels; no Esc hot key for rule jobs (`ruleJobs`); toast with an Undo button but no ⌘Z hot key, `Toast.show(undoShortcut:)`; history), Settings is a
+  `TabView` (General = the old form, `GeneralSettingsView`; Rules). See docs/PLAN.md "Folder rules (T17o)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -136,6 +165,9 @@ ships without module files here.
   `FileIdentity`. The real Trash (`WorkspaceTrash`) lives in the app; tests use `FolderTrash`, a folder of their own.
   Only the app writes the history file; `konvert-cli`, its isolated children and the tests never do (tests pass a temp
   path to `HistoryLog`).
+- Folder rules: no default rules, ever; never suggest Jonas's Desktop `0 Inbox` or `A`–`H` folders (the downloads
+  sorter owns them). Tests and manual runs watch temp folders only (`Fixture.directory()`, `konvert-cli watch`), with
+  `RuleStore`/`HistoryLog` on injected paths and `FolderTrash` for the Trash. Rules only take a folder's own files.
 - Never name or style it like Tangerine.
 - A new or renamed Finder service changes `KonvertService`, `ServiceProvider` and the `NSServices` block in
   `Scripts/package_app.sh` together (`FinderServiceTests` and the snapshot's `services.txt` check them).

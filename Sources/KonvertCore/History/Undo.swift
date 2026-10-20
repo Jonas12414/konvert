@@ -33,7 +33,8 @@ public struct UndoReport: Sendable, Equatable {
 
     /// Outputs now in the Trash.
     public var trashed: [URL] = []
-    /// Originals of in-place tools put back (their changed versions are in the Trash).
+    /// Originals put back: those of in-place tools (their changed versions are in the Trash) and those a folder rule
+    /// had moved to the Trash (T17o).
     public var restored: [URL] = []
     /// Files left alone because they aren't what Konvert made any more.
     public var skipped: [Skip] = []
@@ -76,7 +77,8 @@ public struct UndoReport: Sendable, Equatable {
 }
 
 public enum HistoryUndo {
-    /// Moves the entries' outputs to `trash` and puts back the originals of in-place tools. Only touches a file that is
+    /// Moves the entries' outputs to `trash` and puts back the originals of in-place tools and the originals a folder
+    /// rule moved to the Trash (T17o). Only touches a file that is
     /// still exactly what Konvert made (`FileIdentity`); anything changed or moved since is skipped and named. Never
     /// deletes. Undo for a batch passes all of its entries.
     public static func undo(_ entries: [HistoryEntry], trash: some TrashCan) async -> UndoReport {
@@ -134,6 +136,28 @@ public enum HistoryUndo {
             } catch {
                 failedEntries.insert(entry)
                 report.failed.append("Couldn't put back \(current.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        // Originals a folder rule moved to the Trash come back, if they're still there as they were and their place is
+        // free (T17o). Independent of the outputs: an output changed since stays, and the original comes back anyway.
+        for entry in pending {
+            for trashed in entry.trashedInputs {
+                let original = URL(fileURLWithPath: trashed.path)
+                let inTrash = URL(fileURLWithPath: trashed.trashPath)
+                if trashed.file.mismatch(at: inTrash) != nil {
+                    report.skipped.append(.init(name: original.lastPathComponent, reason: "no longer in the Trash"))
+                } else if FileManager.default.fileExists(atPath: original.path) {
+                    report.skipped.append(.init(name: original.lastPathComponent,
+                                                reason: "not put back: a file of that name is there again"))
+                } else {
+                    do {
+                        try FileManager.default.moveItem(at: inTrash, to: original)
+                        report.restored.append(original)
+                    } catch {
+                        failedEntries.insert(entry.id)
+                        report.failed.append("Couldn't put back \(original.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
             }
         }
         // A skipped file stays skipped on a second try, so its entry counts as undone; a failure may be retried.

@@ -18,6 +18,10 @@ enum Prefs {
     static let menuBarDropEnabledKey = "entryMenuBarDrop"
     /// The history behind the Recent menu (`history.jsonl`), on by default.
     static let historyEnabledKey = "historyEnabled"
+    /// Folder rules (T17o): "Pause all" from the menu bar, and the power pauses (both on by default).
+    static let rulesPausedKey = "rulesPaused"
+    static let rulesPauseOnBatteryKey = "rulesPauseOnBattery"
+    static let rulesPauseInLowPowerModeKey = "rulesPauseInLowPowerMode"
 
     static let defaultQuality = 0.85
 
@@ -30,6 +34,13 @@ enum Prefs {
     static var servicesEnabled: Bool { UserDefaults.standard.object(forKey: servicesEnabledKey) as? Bool ?? true }
     static var menuBarDropEnabled: Bool { UserDefaults.standard.object(forKey: menuBarDropEnabledKey) as? Bool ?? true }
     static var historyEnabled: Bool { UserDefaults.standard.object(forKey: historyEnabledKey) as? Bool ?? true }
+    static var rulesPauseOnBattery: Bool { flag(rulesPauseOnBatteryKey, default: true) }
+    static var rulesPauseInLowPowerMode: Bool { flag(rulesPauseInLowPowerModeKey, default: true) }
+
+    /// `bool(forKey:)` with a default for "never set"; also reads `-key NO` from the command line (a string there).
+    private static func flag(_ key: String, default value: Bool) -> Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? value : UserDefaults.standard.bool(forKey: key)
+    }
 
     static var gestureModifier: GestureModifier {
         UserDefaults.standard.string(forKey: modifierKey).flatMap(GestureModifier.init(rawValue:)) ?? .shift
@@ -75,7 +86,23 @@ extension FormatKind {
     }
 }
 
+/// Settings: General (everything before T17o) and Rules (folder rules).
 struct SettingsView: View {
+    /// Turning the history off also clears it (the app passes the model's `clearHistory`).
+    var onHistoryOff: () -> Void = {}
+    let rules: RulesController
+
+    var body: some View {
+        TabView {
+            GeneralSettingsView(onHistoryOff: onHistoryOff)
+                .tabItem { Label("General", systemImage: "gearshape") }
+            RulesSettingsView(rules: rules)
+                .tabItem { Label("Rules", systemImage: "folder.badge.gearshape") }
+        }
+    }
+}
+
+struct GeneralSettingsView: View {
     /// Turning the history off also clears it (the app passes the model's `clearHistory`).
     var onHistoryOff: () -> Void = {}
 

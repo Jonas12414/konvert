@@ -29,6 +29,7 @@ final class ToastController {
     private var shownPercent = -1
     private var action: (() -> Void)?
     private var undoAction: (() -> Void)?
+    private var undoKeyShown = true
     private var hint: ToastHint?
 
     /// Updates the running toast with a percentage, at most once per percent.
@@ -42,18 +43,24 @@ final class ToastController {
     /// - Parameters:
     ///   - onClick: what a click does (cancel, reveal in Finder); without one a click just hides the toast.
     ///   - onUndo: shows an Undo button, and ⌘Z does the same while the toast is up.
-    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil) {
+    ///   - undoShortcut: false for toasts nobody asked for (a folder rule ran): only the button, so ⌘Z keeps going to
+    ///     the app in front.
+    ///   - escapeCancels: false for a folder rule's run, which doesn't hold the Esc hot key: the hint says "Click".
+    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil,
+              undoShortcut: Bool = true, escapeCancels: Bool = true) {
         workingText = style == .working ? text : ""
         shownPercent = -1
         action = onClick
         undoAction = onUndo
-        if onUndo != nil {
+        undoKeyShown = undoShortcut
+        if onUndo != nil, undoShortcut {
             UndoKey.shared.onPress = { [weak self] in self?.undoPressed() }
             UndoKey.shared.register()
         } else {
             UndoKey.shared.unregister()
         }
-        hint = onClick == nil ? nil : style == .working ? .cancel : style == .done ? .reveal : nil
+        hint = onClick == nil ? nil : style == .working ? (escapeCancels ? .cancel : .clickToCancel)
+            : style == .done ? .reveal : nil
         render(text, style: style)
 
         hideTask?.cancel()
@@ -98,7 +105,7 @@ final class ToastController {
     private func render(_ text: String, style: ToastStyle) {
         let clickView = clickView
         let host = NSHostingView(rootView: ToastView(text: text, style: style, hint: hint, showsUndo: undoAction != nil,
-                                                     onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
+                                                     showsUndoKey: undoKeyShown, onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
         let size = host.fittingSize
         clickView.setContent(host, size: size)
         clickView.onClick = { [weak self] in self?.clicked() }
@@ -113,7 +120,11 @@ final class ToastController {
 }
 
 enum ToastHint {
-    case cancel, reveal
+    /// "Esc or click to cancel" (just "Click to cancel" with Esc switched off).
+    case cancel
+    /// "Click to cancel": a folder rule's run, which doesn't take Esc from the app in front.
+    case clickToCancel
+    case reveal
 }
 
 /// Takes the clicks for the whole toast (the SwiftUI content only draws), including the first click into a panel of
@@ -164,6 +175,8 @@ struct ToastView: View {
     let style: ToastStyle
     let hint: ToastHint?
     var showsUndo = false
+    /// "⌘Z" next to Undo, when the shortcut is live.
+    var showsUndoKey = true
     /// Where the Undo button ended up, for `ToastClickView`'s hit test.
     var onUndoFrame: (@MainActor (CGRect) -> Void)?
 
@@ -187,8 +200,8 @@ struct ToastView: View {
                 .frame(maxWidth: 420, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             switch hint {
-            case .cancel:
-                Text(Prefs.escapeCancels ? "Esc or click to cancel" : "Click to cancel")
+            case .cancel, .clickToCancel:
+                Text(hint == .cancel && Prefs.escapeCancels ? "Esc or click to cancel" : "Click to cancel")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -201,7 +214,9 @@ struct ToastView: View {
             if showsUndo {
                 HStack(spacing: 5) {
                     Text("Undo").font(.system(size: 12, weight: .semibold))
-                    Text("⌘Z").font(.system(size: 11)).foregroundStyle(.secondary)
+                    if showsUndoKey {
+                        Text("⌘Z").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
