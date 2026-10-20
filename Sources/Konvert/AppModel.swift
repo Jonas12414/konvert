@@ -25,6 +25,8 @@ final class AppModel {
     @ObservationIgnored private let monitor = DragMonitor()
     @ObservationIgnored private let wheel = WheelController()
     @ObservationIgnored private let toast = ToastController()
+    /// Trim… (T17p): one window at a time.
+    @ObservationIgnored private let trimWindow = TrimWindowController()
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
     /// Jobs a folder rule started: they don't take Esc from the app in front (nobody asked for them just now).
     @ObservationIgnored private var ruleJobs: Set<UUID> = []
@@ -300,11 +302,41 @@ final class AppModel {
 
     func run(_ tool: any Tool, on urls: [URL]) {
         guard !urls.isEmpty else { return }
+        // Trim… asks first: the trim window, then the export runs like any tool (toast, Undo, history).
+        if tool.isInteractive { return openTrim(urls[0], tool: tool) }
         showWorking(Self.workingLabel(urls.count, tool))
         let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1)
         let registry = registry
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
+            self?.finish(result, action: .tool(tool), toolID: tool.id)
+        }
+    }
+
+    // MARK: Trim… (T17p)
+
+    private func openTrim(_ url: URL, tool: any Tool) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.trimWindow.show(url) { [weak self] spec in self?.exportTrim(url, spec, tool: tool) }
+                Log.convert.notice("trim window: \(url.lastPathComponent, privacy: .public)")
+            } catch {
+                Log.convert.error("trim window: \(error.localizedDescription, privacy: .public)")
+                self.toast.show("Couldn't open \(url.lastPathComponent) for trimming", style: .failed)
+            }
+        }
+    }
+
+    /// The trim window's Export: the tool with the chosen range, as a job (Esc / toast click cancel an exact re-encode).
+    private func exportTrim(_ url: URL, _ spec: TrimSpec, tool: any Tool) {
+        Log.convert.notice("trim \(url.lastPathComponent, privacy: .public): \(spec.start)–\(spec.end) s, \(spec.mode.rawValue, privacy: .public)")
+        showWorking(spec.mode == .exact ? "Trimming (re-encode)…" : "Trimming…")
+        var options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: true)
+        options.trim = spec
+        let registry = registry
+        startJob { [weak self] in
+            let result = await registry.runAll(tool, on: [url], options: options, maxParallel: 1)
             self?.finish(result, action: .tool(tool), toolID: tool.id)
         }
     }

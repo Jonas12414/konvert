@@ -80,8 +80,16 @@ enum MediaOps {
 
     // MARK: helpers
 
-    static func encode(_ request: ToolRequest, probe: Probe, hevc: Bool, bitRate: Int, filter: String?) async throws {
-        var arguments = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", request.input.path,
+    /// - Parameters:
+    ///   - audioFilter: e.g. `atempo=2` (Speed); implies re-encoding the sound.
+    ///   - reencodeAudio: AAC even when the source is AAC (a trim must start the sound on the same sample as the picture).
+    ///   - inputOptions: before `-i` (Trim's accurate `-ss`); `outputOptions` after the codecs (`-t`).
+    ///   - outputDuration: the result's length, for the progress percentage (default: the source's).
+    ///   - dropChapters: chapter times that wouldn't fit any more (Speed).
+    static func encode(_ request: ToolRequest, probe: Probe, hevc: Bool, bitRate: Int, filter: String?,
+                       audioFilter: String? = nil, reencodeAudio: Bool = false, inputOptions: [String] = [],
+                       outputOptions: [String] = [], outputDuration: Double? = nil, dropChapters: Bool = false) async throws {
+        var arguments = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputOptions + ["-i", request.input.path,
                          "-map", "0:V:0", "-map", "0:a?"]
         if let filter { arguments += ["-vf", filter] }
         if hevc {
@@ -91,17 +99,47 @@ enum MediaOps {
             arguments += ["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p"]
         }
         arguments += ["-b:v", String(bitRate)]
-        arguments += probe.audioCodec == "aac" ? ["-c:a", "copy"] : ["-c:a", "aac_at", "-b:a", "160k"]
-        arguments += ["-map_metadata", "0"] + movFlags(request.output, keepTags: true)
+        if let audioFilter { arguments += ["-af", audioFilter] }
+        arguments += probe.audioCodec == "aac" && audioFilter == nil && !reencodeAudio ? ["-c:a", "copy"]
+            : ["-c:a", "aac_at", "-b:a", probe.audioCodec == "aac" ? "192k" : "160k"]
+        arguments += outputOptions
+        arguments += ["-map_metadata", "0"] + (dropChapters ? ["-map_chapters", "-1"] : []) + movFlags(request.output, keepTags: true)
         arguments += ["-progress", "pipe:1", "-nostats", request.output.path]
+        try await MediaConverter.runFFmpeg(arguments, duration: outputDuration ?? probe.duration, progress: request.options.progress)
+    }
 
-        let duration = probe.duration
-        let progress = request.options.progress
-        try await Tools.run("ffmpeg", arguments) { line in
-            guard let progress, let duration, duration > 0, line.hasPrefix("out_time_us="),
-                  let microseconds = Double(line.dropFirst("out_time_us=".count)) else { return }
-            progress(min(max(microseconds / 1_000_000 / duration, 0), 1))
+    /// An audio file through a filter (`atempo`) and/or a range (`-ss`/`-t`), in its own container and, where it can,
+    /// its own codec: PCM, FLAC and ALAC stay lossless; MP3 and AAC are re-encoded at a high setting.
+    static func encodeAudio(_ request: ToolRequest, probe: Probe, filter: String?, inputOptions: [String] = [],
+                            outputOptions: [String] = [], outputDuration: Double? = nil) async throws {
+        var arguments = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputOptions
+            + ["-i", request.input.path, "-map", "0:a"]
+        if let filter { arguments += ["-af", filter] }
+        arguments += audioCodecArguments(source: probe.audioCodec ?? "", fileExtension: request.output.pathExtension)
+        arguments += outputOptions + ["-map_metadata", "0", "-map_chapters", "-1"]
+        if ["m4a", "mp4", "mov"].contains(request.output.pathExtension.lowercased()) {
+            arguments += movFlags(request.output, keepTags: true)
         }
+        arguments += ["-progress", "pipe:1", "-nostats", request.output.path]
+        try await MediaConverter.runFFmpeg(arguments, duration: outputDuration ?? probe.duration, progress: request.options.progress)
+    }
+
+    /// The encoder for re-encoding audio of codec `source` into a file with this extension.
+    static func audioCodecArguments(source: String, fileExtension: String) -> [String] {
+        if source.hasPrefix("pcm_") || source == "flac" || source == "alac" { return ["-c:a", source] }
+        switch fileExtension.lowercased() {
+        case "mp3": return ["-c:a", "libmp3lame", "-q:a", "2"]
+        case "wav": return ["-c:a", "pcm_s16le"]
+        case "aif", "aiff": return ["-c:a", "pcm_s16be"]
+        case "flac": return ["-c:a", "flac"]
+        default: return ["-c:a", "aac_at", "-b:a", "192k"]
+        }
+    }
+
+    /// The ceiling bit rate for this video, when the source's is unknown.
+    static func ceilingBitRate(_ probe: Probe) -> Double {
+        let pixels = Double((probe.width ?? 1920) * (probe.height ?? 1080)) * (probe.frameRate ?? 30)
+        return pixels * (probe.videoCodec == "hevc" ? ceilingBPP.hevc : ceilingBPP.h264)
     }
 
     /// MP4 gets faststart; `keepTags` writes Apple's mdta keys (creation date, location) so Photos sorts the copy right.

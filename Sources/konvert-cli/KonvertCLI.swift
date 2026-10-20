@@ -26,6 +26,11 @@ import PDFKit
 ///                                               loop guard and runner as the app, one line per run; no history, and
 ///                                               originals only ever go to --trash-into (never the real Trash).
 ///                                               Refuses ~/Downloads, ~/Desktop and ~/Documents: for test folders.
+///   konvert-cli trim <file> --in 1.2 --out 8.5 [--exact] [--into <dir>] [--json]
+///                                               Trim… (T17p) without the window: fast = lossless copy from the keyframe
+///                                               at or before --in, --exact = re-encode, starts on the frame. Prints the
+///                                               result path, then where it really starts and ends.
+///   (speed: konvert-cli tool speed-0.5x|speed-1.5x|speed-2x <file>)
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -45,6 +50,7 @@ struct KonvertCLI {
             case "matrix": try await matrix(args)
             case "promised": try await promised(args)
             case "watch": try await watch(args)
+            case "trim": try await trim(args)
             default: usage()
             }
         } catch {
@@ -103,6 +109,38 @@ struct KonvertCLI {
                 guard json else { throw error }
                 printJSON(.failure(error, ms: millis(since: start)))
             }
+        }
+    }
+
+    /// `trim`: the trim window's export, from the command line (same `MediaTrim` code, same naming).
+    static func trim(_ args: [String]) async throws {
+        var rest = args
+        let usage = "trim <file> --in <seconds> --out <seconds> [--exact] [--into <dir>] [--json]"
+        guard let start = take("--in", from: &rest).flatMap(Double.init),
+              let end = take("--out", from: &rest).flatMap(Double.init) else { throw CLIError(usage) }
+        let mode: TrimMode = takeFlag("--exact", from: &rest) ? .exact : .fast
+        let into = take("--into", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let json = takeFlag("--json", from: &rest)
+        guard rest.count == 1 else { throw CLIError(usage) }
+        let file = try existingFiles(rest)[0]
+        guard MediaTrimTool().applies(to: file) else { throw CLIError("trim takes a video (MOV, MP4, M4V) or audio file") }
+        if let into { try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true) }
+        let began = Date()
+        let progress: (@Sendable (Double) -> Void)? = json ? { @Sendable value in printFlushed(ChildProgress.line(value)) } : nil
+        do {
+            let result = try await MediaTrim.run(file, TrimSpec(start: start, end: end, mode: mode), into: into, progress: progress)
+            if json { return printJSON(.init(ok: true, output: result.output.path, ms: millis(since: began))) }
+            print(result.output.path)
+            var line = "\(result.mode.rawValue): \(TrimEditor.clock(result.start)) – \(TrimEditor.clock(result.end))"
+                + String(format: " (%.3f s), %d ms", result.end - result.start, millis(since: began))
+            if result.mode == .fast, start - result.start > 0.0005 {
+                line += String(format: " · started %.3f s before --in, at the keyframe", start - result.start)
+            }
+            if result.fellBack { line += " · the keyframe copy didn't land, re-encoded instead" }
+            print(line)
+        } catch {
+            guard json else { throw error }
+            printJSON(.failure(error, ms: millis(since: began)))
         }
     }
 
@@ -435,6 +473,7 @@ struct KonvertCLI {
                konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
                konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
                    [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
+               konvert-cli trim <video-or-audio> --in <seconds> --out <seconds> [--exact] [--into <dir>] [--json]
         """)
         exit(2)
     }

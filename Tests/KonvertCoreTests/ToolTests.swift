@@ -193,8 +193,10 @@ enum ToolFixture {
         #expect(registry.tools(forTypes: [.jpeg, .pdf]).map(\.id)
             == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
         if MediaConverter.available {
+            // Trim… opens a window, so a promised clip (it only arrives at the drop) doesn't get it; Speed it does.
             #expect(registry.tools(forTypes: [.quickTimeMovie]).map(\.id)
-                == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata"])
+                == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata",
+                    "speed-0.5x", "speed-1.5x", "speed-2x"])
         }
     }
 
