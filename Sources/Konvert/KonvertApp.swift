@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model?.droppedOnMenuBarIcon(urls, mode: mode, iconFrame: iconFrame)
         }
         menuBarDrop.start()
+        // T17u: the welcome, once per version family (menu bar → Show Welcome Again… any time).
+        HelpWindows.shared.showWelcomeIfFirstRun()
     }
 }
 
@@ -96,6 +98,10 @@ struct MenuContent: View {
             }
             Divider()
         }
+        // T17u: the cheat sheet (from the catalogs) and the first-run welcome.
+        Button("How to use Konvert…") { HelpWindows.shared.showCheatSheet() }
+        Button("Show Welcome Again…") { HelpWindows.shared.showWelcome() }
+        Divider()
         Button("Settings…") {
             NSApp.activate()
             openSettings()

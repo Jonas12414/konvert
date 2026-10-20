@@ -44,7 +44,7 @@ Rules:
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
 | 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). ✅ T17s: Rename… window for any selection (template / find & replace / case, live preview, conflict-safe, one Undo), `konvert-cli rename`, rename folder rules. Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, T17s 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
-| 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
+| 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle, ✅ onboarding (T17u: first-run welcome, permission check, "How to use Konvert…" cheat sheet from the catalogs). Open: name, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
 | 6d | Wheel settings | ✅ T17t: Settings → Wheel per kind (PDFs separate) for the formats and the tools wheel: drag to reorder, hide, ★ pin to the inner ring, reset, "Use my most-used" from the history; live preview; versioned store with the old hidden formats taken over | the photo tools wheel is one ring again | 🟡 built 2026-10-20, untested by hand |
 | 6c | Folder rules | ✅ T17o: opt-in rules (no defaults) watch chosen folders via FSEvents and run any wheel format or tool on new files (filter by kind/extension/name, output next to the original or a subfolder, keep or trash the original), settle wait, loop guard, batched toast with Undo, history, run on existing files, Pause all, power pause | Jonas's HEIC downloads turn into JPGs by themselves | 🟡 built 2026-10-20, untested by hand |
@@ -618,6 +618,36 @@ folder-rule action. Core in `Sources/KonvertCore/Rename/`, UI-free and tested; t
 - **Snapshot:** `KONVERT_UI_SNAPSHOT` also draws `settings-wheel-*.png` (photo tools as shipped, photo tools with Read QR
   and Text (OCR) hidden → one ring, PDF tools with 4 pinned, photo formats after "Use my most-used"), the matching
   `wheel-*.png`, and `wheel-settings.txt` (slices per ring). Made-up settings; it never reads or writes the real ones.
+
+## Welcome and How to use (T17u)
+- **Why:** by T17t Konvert had ⇧ formats, ⇧⌥ tools (OCR, Trim…, Speed, PDF page tools, Rename…), Finder services, the
+  menu-bar drop, folder rules, Undo/Recent and wheel settings, and none of it was discoverable.
+- **Welcome, once per version family:** three pages (the gesture, other ways in, make it yours), each with a "Try it"
+  hint; Skip / Back / Next / Done. `WelcomeGate.family`: below 1.0 the minor version ("0.2"), from 1.0 the major ("1"),
+  the unpackaged debug binary "dev". The family is stored in UserDefaults `welcomeSeenFamily` **when the window opens**,
+  not when Done is clicked: "shown once" holds even after a Quit or a crash halfway. Menu bar → "Show Welcome Again…"
+  and Settings → General → Help open it any time (`WelcomeGate.reset` exists for a "show at next launch", unused).
+- **Gesture demo without video files:** `GestureDemo.frames` renders the real `WheelView` for one HEIC (the user's
+  Settings → Wheel applied; the snapshot uses the defaults) into images once per window: plain, JPG armed
+  (`simulateHover`), the tools wheel with Compress armed, and a click-mode wheel for page 2. `GestureDemoView` steps
+  through drag → wheel → armed → dropped (the JPG next to the HEIC, a toast with Undo) → tools in a `.task` loop that
+  ends with the window; key caps light up (⇧ or ⇧⌃, + ⌥ for the tools).
+- **Permissions: none needed, checked anyway.** `DragMonitor` uses global monitors for left-mouse-down/-dragged only
+  (Apple: only *key* events need Accessibility), reads `NSPasteboard(name: .drag)` and `NSEvent.modifierFlags`; Esc and
+  ⌘Z are Carbon hot keys; the wheel polls the mouse buttons. None is gated by Accessibility or Input Monitoring, so
+  `GesturePermissions.required` is empty and the real probe is never even called (Tangerine does the same gesture from
+  the App Store sandbox). The welcome's page 1 and Settings → General → Permissions show "No permission needed". If a
+  later change adds a key monitor or an event tap, it adds `.accessibility`/`.inputMonitoring` there and both places show
+  what's missing with "Open System Settings…", which only opens the documented `x-apple.systempreferences:` pane.
+  Konvert never calls a requesting API (`AXIsProcessTrustedWithOptions` with the prompt, `IOHIDRequestAccess`,
+  `CGRequestListenEventAccess`), so it can't prompt repeatedly. `SystemPermissionProbe` preflights only.
+- **Cheat sheet from the catalogs:** `CheatSheet.make` takes the engine and the registry (tests inject a registry with
+  a fake tool: it appears under its kind, a `takesAnyFile` one under every kind). Formats and tools are the Settings →
+  Wheel catalogs (`catalog(for: WheelKind)`, before hiding/reordering), so what's installed (ffmpeg, LibreOffice)
+  changes them like it changes the wheel. Key rows carry the key presses they describe and the tests run them through
+  `WheelPicker.Key` / `TrimEditor.Key`; the rename rows' samples through `RenameTemplate`.
+- **Untested by hand:** the welcome at a real first launch, the demo's animation timing, "Open Settings…" from the
+  welcome (`openSettings` from an `NSHostingView` window), and how the windows behave with Finder in front.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

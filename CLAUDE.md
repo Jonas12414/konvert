@@ -21,6 +21,11 @@ or numbered " 2"; never overwrites; the batch is one history entry whose Undo re
 Settings → Wheel (T17t): per kind of file (PDFs separate from documents), the formats and the tools wheel can be
 reordered (drag), thinned out (untick) and pinned (★ = inner ring when there are two), with a live preview, "Reset to
 defaults" and "Use my most-used" (from the history, a button, never automatic). The CLI and folder rules list everything.
+Welcome and How to use (T17u): a three-page welcome opens once per version family (`WelcomeGate`, UserDefaults
+`welcomeSeenFamily`; menu → "Show Welcome Again…"): an animated gesture demo drawn with the real `WheelView`, the other ways
+in, "make it yours". Menu → "How to use Konvert…" is a cheat sheet generated from the catalogs (`CheatSheet`). The gesture
+needs no privacy permission (`GesturePermissions.required` is empty); the welcome and Settings → General → Permissions
+say so, and would explain a missing one with a button that only opens its System Settings pane.
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -63,6 +68,9 @@ $(Scripts/swift.sh build --show-bin-path)/konvert-cli rename *.jpg --template '{
 KONVERT_RENAME_SAMPLES=<dir> Scripts/test.sh --filter writesRenameSamplesWhenAsked   # T17s: EXIF photos, dated scans
 #   T17t: the snapshot also draws settings-wheel-*.png + wheel-*.png (photo tools as shipped / 2 hidden → one ring, PDF
 #   tools 4 pinned, photo formats after "Use my most-used") and wheel-settings.txt (slices per ring); made-up settings.
+#   T17u: welcome-1-gesture.png, welcome-2-ways-in.png, welcome-3-make-it-yours.png, gesture-demo-*.png (each demo
+#   step), cheat-sheet.png + cheat-sheet.txt, welcome.txt (permission state, version family) and two *-made-up.png
+#   with a missing permission (fake state: the snapshot never asks macOS).
 #   The snapshot also draws rename-*.png (template with a taken name, numbered, regex, case, invalid, two folders),
 #   rule-editor-rename.png, and writes rename-preview.txt + rename-undo.txt (a real rename + Undo in a temp folder).
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]   # T17p: prints the result
@@ -230,6 +238,19 @@ ships without module files here.
   remembers rule renames. App: `RenameWindow.swift` (`RenameSession` @Observable: items, spec, plan rebuilt on every
   change; `RenameWindowController`; `RenameView`, `RenamePreviewRow`), `AppModel.openRename`/`applyRename` (toast with
   Undo + ⌘Z, history), `Prefs.renameSpec`, rule editor "Rename with a template". See docs/PLAN.md "Rename (T17s)".
+- T17u welcome, permissions, cheat sheet. Core `Guide/`: `WelcomeGate` (version family "0.2" / "1" / "dev", `shouldShow`,
+  `markSeen`, `reset`; UserDefaults passed in), `PrivacyPermission` (Accessibility / Input Monitoring, `paneURL` =
+  `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility|Privacy_ListenEvent`), `PermissionProbe`
+  (preflight only), `PermissionState` (notNeeded / granted / missing → headline, explanation, `paneToOpen`),
+  `GesturePermissions` (`required` = [] with the reasoning, `state(required:probe:)`), `CheatSheet` (`make(engine:registry:
+  gesture:)`: per `WheelKind` the names from `ConversionEngine.catalog(for:)` and `ToolRegistry.catalog(for:)`, ways in
+  from `KonvertService`, key rows with the presses the tests feed to `WheelPicker.Key`/`TrimEditor.Key` and rename tokens
+  to `RenameTemplate`; `plainText`). App: `Welcome.swift` (`SystemPermissionProbe`: `AXIsProcessTrusted`,
+  `IOHIDCheckAccess`, never a request; `GestureDemo` renders the HEIC wheels with `WheelView` into images once,
+  `GestureDemoView` steps drag → wheel → armed → dropped → tools in a `.task` loop; `PermissionStatusView`; `WelcomeView`
+  (pages, Try it, Skip/Back/Next/Done); `HelpWindows` (opens both windows, `showWelcomeIfFirstRun` at launch marks the
+  family seen when it opens)), `CheatSheetWindow.swift` (`CheatSheetView`, fixed column widths). See docs/PLAN.md
+  "Welcome and How to use (T17u)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -266,6 +287,9 @@ ships without module files here.
   sorter owns them). Tests and manual runs watch temp folders only (`Fixture.directory()`, `konvert-cli watch`), with
   `RuleStore`/`HistoryLog` on injected paths and `FolderTrash` for the Trash. Rules only take a folder's own files.
 - Never name or style it like Tangerine.
+- Konvert never requests a privacy permission (no `AXIsProcessTrustedWithOptions` prompt, `IOHIDRequestAccess`,
+  `CGRequestListenEventAccess`): it preflights, explains, and a button opens the pane. Tests use a fake `PermissionProbe`;
+  the welcome flag tests use a throwaway UserDefaults suite in the temp folder, like the wheel settings (T17u).
 - Settings → Wheel (T17t) only changes what the app's wheels show. Tests never touch the real defaults
   (`online.jonasjancke.konvert`): `WheelConfig.load(from:)`/`save(to:)` get a throwaway `UserDefaults(suiteName:)`.
 - A new or renamed Finder service changes `KonvertService`, `ServiceProvider` and the `NSServices` block in

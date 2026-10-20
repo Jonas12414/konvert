@@ -140,6 +140,8 @@ struct SettingsView: View {
 struct GeneralSettingsView: View {
     /// Turning the history off also clears it (the app passes the model's `clearHistory`).
     var onHistoryOff: () -> Void = {}
+    /// T17u: what the gesture needs (preflight only; the snapshot passes made-up states).
+    var permissions: PermissionState = SystemPermissionProbe.gestureState
 
     @AppStorage(Prefs.photoQualityKey) private var photoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.videoQualityKey) private var videoQuality = Prefs.defaultQuality
@@ -167,6 +169,9 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Permissions") {
+                PermissionStatusView(state: permissions, compact: true)
             }
             Section("Gesture") {
                 Picker("Hold while dragging files", selection: $modifier) {
@@ -217,6 +222,12 @@ struct GeneralSettingsView: View {
                 Text("Order, hide and pin the slices of each wheel in the Wheel tab.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section("Help") {
+                HStack {
+                    Button("How to use Konvert…") { HelpWindows.shared.showCheatSheet() }
+                    Button("Show Welcome Again…") { HelpWindows.shared.showWelcome() }
+                }
             }
         }
         .onAppear {
