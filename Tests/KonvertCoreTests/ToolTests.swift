@@ -163,7 +163,7 @@ enum ToolFixture {
     @Test func offersToolsByKindAndSize() async throws {
         let dir = try Fixture.directory()
         let small = try Fixture.image(.png, name: "small", in: dir)
-        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata"] + Self.textTools)
+        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
 
         let big = try Fixture.image(.jpg, name: "big", width: 3000, height: 2000, in: dir)
         #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"]
@@ -172,11 +172,12 @@ enum ToolFixture {
         #expect(ids([big]).count <= 10)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
-        #expect(ids([pdf]) == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
+        #expect(ids([pdf]) == ["compress", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
         // A selection gets the tools every file supports.
-        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
-        // BMP can be resized and rotated, but there is nothing to compress or strip.
-        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["resize-50", "rotate-right"] + Self.textTools)
+        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
+        // BMP can be resized, rotated, trimmed and made a smaller PNG, but there is nothing to compress or strip.
+        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["png-smaller", "resize-50", "rotate-right", "trim"]
+            + Self.textTools)
 
         let txt = dir.appendingPathComponent("notes.txt")
         try Data("hi".utf8).write(to: txt)

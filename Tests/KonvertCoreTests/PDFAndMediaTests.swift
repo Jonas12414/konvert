@@ -115,8 +115,12 @@ struct MediaConverterTests {
         return url
     }
 
+    /// The slices that need nothing beyond ffmpeg itself; WebM, SDR MP4 and MKV depend on its encoders
+    /// (`SmallerFilesTests.MediaTests.slicesWhoseEncoderIsMissingAreHidden` pins the full list).
+    static let basic: [Format] = [.mp4, .mov, .gif, .mp3, .m4a, .wav, .aiff, .flac]
+
     @Test func videoAndAudioOffers() async throws {
-        #expect(engine.formats(for: [try await clip("a.mov")]) == [.mp4, .gif, .mp3, .m4a, .wav])
+        #expect(engine.formats(for: [try await clip("a.mov")]).filter(Self.basic.contains) == [.mp4, .gif, .mp3, .m4a, .wav])
         #expect(engine.formats(for: [try await tone("a.wav")]) == [.mp3, .m4a, .aiff, .flac])
     }
 
@@ -126,11 +130,12 @@ struct MediaConverterTests {
                                        "-i", "testsrc=duration=1:size=160x120:rate=10", "-c:v", "libx264",
                                        "-pix_fmt", "yuv420p", "-an", url.path])
         #expect(await MediaProbeCache.ffprobe(url) == MediaStreams(hasAudio: false, hasVideo: true))
-        // The wheel shows every slice at once (by type) and greys out the audio ones when the probe answers.
-        #expect(engine.formats(for: [url]) == [.mov, .gif, .mp3, .m4a, .wav])
-        #expect(await engine.unavailableFormats(for: [url])
+        // The wheel shows every slice at once (by type) and greys out the audio ones when the probe answers
+        // (and SDR MP4: this clip isn't HDR).
+        #expect(engine.formats(for: [url]).filter(Self.basic.contains) == [.mov, .gif, .mp3, .m4a, .wav])
+        #expect(await engine.unavailableFormats(for: [url]).filter { $0.key != .sdrMP4 }
             == [.mp3: "no audio track", .m4a: "no audio track", .wav: "no audio track"])
-        #expect(await engine.availableFormats(for: [url]) == [.mov, .gif])
+        #expect(await engine.availableFormats(for: [url]).filter(Self.basic.contains) == [.mov, .gif])
         // A video with sound keeps them; a silent + a sounding selection offers only the shared formats.
         let loud = try await clip("loud.mp4")
         #expect(await engine.availableFormats(for: [loud]).contains(.mp3))

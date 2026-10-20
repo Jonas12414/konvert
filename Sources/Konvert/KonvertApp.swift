@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         model.start()
+        // What the installed ffmpeg encodes (WebM, AVIF, SDR MP4 slices), probed once in the background so the first
+        // image or video wheel doesn't wait for it.
+        FFmpegCapabilities.warmUp()
         // Ways in besides the gesture: Finder services (Info.plist NSServices) and drops on the menu-bar icon.
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
