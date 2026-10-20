@@ -3,8 +3,11 @@ import PDFKit
 import UniformTypeIdentifiers
 
 public final class ConversionEngine: Sendable {
+    /// Data and subtitles first, so a CSV's wheel starts with XLSX/JSON (not PDF) and XLSX → CSV is ours (every sheet),
+    /// not LibreOffice's (first sheet only). Archives last: their pack formats are added by `packFormats(for:)`.
     public static let shared = ConversionEngine(converters: [
-        ImageConverter(), DocumentConverter(), PDFConverter(), MediaConverter(), OfficeConverter(),
+        DataConverter(), SubtitleConverter(), ImageConverter(), DocumentConverter(), PDFConverter(), MediaConverter(),
+        OfficeConverter(), ArchiveConverter(),
     ])
 
     private let converters: [any Converter]
@@ -14,6 +17,7 @@ public final class ConversionEngine: Sendable {
     }
 
     public static func contentType(of url: URL) -> UTType? {
+        if let compound = ArchiveConverter.compoundType(of: url) { return compound }
         if let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
             return type
         }
@@ -127,16 +131,19 @@ public final class ConversionEngine: Sendable {
         if format == .combinedPDF {
             return try await combineToPDF([input], options: options, into: directory)
         }
-        guard let type = Self.contentType(of: input),
-              let converter = converters.first(where: { $0.outputs(for: type).contains(format) })
-        else {
+        let type = Self.contentType(of: input)
+        if format.isPack, type.map(ArchiveConverter.isArchive) != true {
+            return try await pack([input], as: format, options: options, into: directory)
+        }
+        guard let type, let converter = converters.first(where: { $0.outputs(for: type).contains(format) }) else {
             throw ConversionError.unsupported("\(input.lastPathComponent) to \(format.name)")
         }
 
         let work = try Self.makeWorkDirectory()
         defer { try? FileManager.default.removeItem(at: work) }
 
-        let baseName = input.deletingPathExtension().lastPathComponent
+        let baseName = ArchiveConverter.isArchive(type) ? ArchiveConverter.baseName(of: input)
+            : input.deletingPathExtension().lastPathComponent
         let request = ConversionRequest(
             input: input,
             format: format,
@@ -182,10 +189,59 @@ public final class ConversionEngine: Sendable {
         guard FileManager.default.fileExists(atPath: produced.path, isDirectory: &isDirectory) else {
             throw ConversionError.encodeFailed(format.name)
         }
+        if format == .extract {
+            // The extracted folder (named after the archive) or the archive's only item, under its own name.
+            let name = produced.lastPathComponent
+            if isDirectory.boolValue { return try OutputNaming.place(produced, in: directory, baseName: name, fileExtension: "") }
+            let ext = produced.pathExtension
+            return try OutputNaming.place(produced, in: directory, baseName: ext.isEmpty ? name : produced.deletingPathExtension().lastPathComponent,
+                                          fileExtension: ext)
+        }
         if isDirectory.boolValue {
             return try OutputNaming.place(produced, in: directory, baseName: "\(baseName) \(format.name)", fileExtension: "")
         }
         return try OutputNaming.place(produced, in: directory, baseName: baseName + format.nameSuffix, fileExtension: format.fileExtension)
+    }
+
+    // MARK: archives
+
+    /// "→ ZIP / 7z / TAR.GZ / TAR.XZ" for a selection that isn't only archives: any files and folders become one
+    /// archive (like Finder's Compress). For archives these formats are conversions instead (`formats(for:)`).
+    public func packFormats(for urls: [URL]) -> [Format] {
+        packFormats(forTypes: urls.compactMap(Self.contentType(of:)))
+    }
+
+    public func packFormats(forTypes types: [UTType]) -> [Format] {
+        guard !types.isEmpty, converters.contains(where: { $0 is ArchiveConverter }),
+              !types.allSatisfy(ArchiveConverter.isArchive)
+        else { return [] }
+        return ArchiveConverter.packFormats
+    }
+
+    /// True when a drop of `urls` on `format` makes one archive of all of them, rather than converting each.
+    public func packsTogether(_ urls: [URL], as format: Format) -> Bool {
+        format.isPack && urls.count > 1 && !urls.allSatisfy(ArchiveConverter.isArchive)
+    }
+
+    /// What a drop on `format` works on: everything when it goes into one archive, else the files not `format` yet.
+    public func inputs(_ urls: [URL], toConvertTo format: Format) -> [URL] {
+        packsTogether(urls, as: format) ? urls : urls.filter { !isAlready($0, format) }
+    }
+
+    /// Packs `inputs` (files and folders) into one archive next to the first one (or in `directory`): a single
+    /// input keeps its full name ("report.pdf.zip", "Photos.zip"), several make "Archive.zip". Never overwrites.
+    public func pack(_ inputs: [URL], as format: Format, options: ConversionOptions = .init(), into directory: URL? = nil) async throws -> URL {
+        guard let first = inputs.first else { throw ConversionError.unsupported("an empty selection") }
+        guard format.isPack else { throw ConversionError.unsupported("archives as \(format.name)") }
+        let work = try Self.makeWorkDirectory()
+        defer { try? FileManager.default.removeItem(at: work) }
+        let baseName = inputs.count == 1 ? first.lastPathComponent : "Archive"
+        let output = work.appendingPathComponent("packed").appendingPathExtension(format.fileExtension)
+        try await ArchiveConverter.pack(.items(inputs), as: format, to: output, work: work)
+        options.progress?(1)
+        try Task.checkCancellation()
+        return try OutputNaming.place(output, in: directory ?? first.deletingLastPathComponent(), baseName: baseName,
+                                      fileExtension: format.fileExtension)
     }
 
     static func makeWorkDirectory() throws -> URL {

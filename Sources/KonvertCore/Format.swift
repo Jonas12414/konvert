@@ -69,12 +69,15 @@ public extension Format {
     static let all: [Format] = [
         .jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico, .icns,
         .pdf, .smallerPDF, .combinedPDF, .docx, .rtf, .odt, .txt, .html,
-        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac, .csv,
+        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac, .csv, .xlsx, .json, .srt, .vtt,
+        .extract, .zip, .sevenZip, .tarGz, .tarXz,
     ]
 
     static func with(id: String) -> Format? {
         let id = id.lowercased()
-        return all.first { $0.id == id } ?? ["jpeg": .jpg, "tif": .tiff, "htm": .html, "aif": .aiff][id]
+        return all.first { $0.id == id }
+            ?? ["jpeg": .jpg, "tif": .tiff, "htm": .html, "aif": .aiff, "tgz": .tarGz, "txz": .tarXz, "7zip": .sevenZip,
+                "webvtt": .vtt, "unzip": .extract][id]
     }
 
     /// The format a file of this type already is, if Konvert knows it.

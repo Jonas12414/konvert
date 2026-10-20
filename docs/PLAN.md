@@ -43,7 +43,7 @@ Rules:
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). Open: WebM/MKV/AVIF output, HDR→SDR tone mapping | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
 | 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. Open: crop, trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), gesture untested |
-| 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release), ZIP/7z/TAR via libarchive (`/usr/bin/tar` reads RAR), SRT↔VTT, CSV↔XLSX↔JSON | matrix green on Jonas's real decks | sprint T17 (Office only) |
+| 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 
 Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about an hour a day.
@@ -149,6 +149,63 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   → searchable PDF 1.0 s; 10-page image-only scan → searchable PDF 5.1 s (target 15 s), → text 4.9 s; mixed 4-page
   PDF (2 typed, 2 scanned) 1.4 s. Word recall 100 % on all of them; the in-test 200 dpi two-column image 98 % (Vision
   reads the proper noun "Müggelsee" as "Muggelsee" at 200 dpi, also with language detection off).
+
+## Archives and data notes (T17k)
+- **Nothing installed:** `/usr/bin/tar` (bsdtar 3.5.3, libarchive 3.7.4: reads ZIP, 7z, TAR + gz/bz2/xz, RAR 4/5; writes
+  7z, TAR.GZ, TAR.XZ), `/usr/bin/ditto` (writes Finder's own ZIP), Foundation, Compression (deflate for XLSX). No
+  network. Every tar run gets `LC_ALL=en_US.UTF-8`, else bsdtar can't translate umlaut names between formats.
+- **Wheel:** an archive shows Extract + the other archive formats (one ring, all of them). Any other file or folder gets
+  "→ ZIP / 7z / TAR.GZ" after its own formats, only while the wheel stays one ring (`WheelFilter`): a photo's ten
+  formats keep the ring to themselves, a CSV gets XLSX · JSON · PDF · ZIP · 7z · TAR.GZ, a folder ZIP · 7z · TAR.GZ ·
+  TAR.XZ (TAR.XZ only for folders and archives). Settings → Wheel lists them per kind ("Archives and folders",
+  "Spreadsheets and data") to hide. Promised files (Photos/Mail) get no archive slices; a promised ZIP does get Extract.
+- **Packing:** one item keeps its full name like Finder's Compress ("report.pdf.zip", "Photos.zip"); several items
+  (not all archives) make one "Archive.zip" next to the first, "Archive 2.zip" if taken. A selection of only archives
+  converts each instead. ZIP: `ditto -c -k --sequesterRsrc` (`--keepParent` for a folder, not for a file: it would add
+  the file's parent folder). 7z/TAR: `tar -c` with a NUL-separated name list (`--null -T`, so "-C" or "@x" are just
+  names) and `--no-mac-metadata --no-xattrs --no-acls --no-fflags` (clean archives for other systems). Items from
+  several folders are cloned into one staging folder first (APFS clones, no space). 7z and TAR.XZ use LZMA at level 6,
+  single-threaded: 50 MB CSV → 5.2 MB in ~30 s, ZIP/TAR.GZ 10 MB in ~1 s. Packing runs in-process (ditto/tar are
+  children already), not in the 60 s `konvert-cli` child.
+- **Extracting (`SafeExtraction`):** bsdtar never writes to disk. It only re-encodes the archive as a pax stream on
+  stdout (`tar -c -P -f - --format pax @archive`, `-P` so names arrive as stored), and `TarStreamWriter` creates every
+  file itself in the engine's work folder. Guards, each refusing the whole archive ("Didn't extract X: …"; the work
+  folder is deleted, nothing reaches the user's folder): `..` components (traversal), a leading `/` (absolute), a
+  symlink that is absolute or resolves outside (followed through other links on disk at the end, so `d/l1 -> ..` plus
+  `l2 -> d/l1/..` is caught while a framework's `App -> Versions/Current/App` is fine), a file or folder written through
+  a symlink (`O_NOFOLLOW`, every parent `lstat`ed), hard links to outside, more than 1,000,000 entries, and more bytes
+  than the cap, counted as written (lying headers don't help). Cap: 100× the archive's size, at most 20 GB, **at least
+  50 MB** (deviation from the issue's "20 GB or 100×, whichever is smaller": a 2 KB tar.gz of a 200 KB repetitive log is
+  over 100:1, and 50 MB can't hurt anyone). Skipped: `__MACOSX/`, `._*`, devices, FIFOs. Modes keep owner rw(x) so the
+  engine can always delete its work folder. bsdtar runs with a semaphore-awaited exit (`waitUntilExit()` spins on a
+  worker thread and starved the test suite).
+- **Naming:** like Archive Utility: one top-level item comes out as itself ("Photos" folder, or "Notiz.txt"), several go
+  into a folder named after the archive; " 2" if taken. "x.tar.gz" etc. are recognised by name (the system types only
+  see ".gz") and lose the whole double extension.
+- **CSV:** delimiter `,` `;` or tab, the one that splits the first 30 lines into the same number of fields; UTF-8 with or
+  without BOM, UTF-16 with BOM, else Windows-1252. Written as UTF-8 without BOM, `,`, LF, quotes only where needed, so
+  CSV → XLSX → CSV and CSV → JSON → CSV give back the same bytes for plain data (tests, and 51.6 MB / 700k rows).
+- **One number rule** (XLSX and JSON): `-?(0|[1-9]\d*)(\.\d+)?` with ≤ 15 digits is a number, written exactly as in the
+  cell ("1.50" stays "1.50"); "007", "1e5", "+49", "3,14" and 16-digit IDs stay text. JSON adds `true`/`false`.
+- **XLSX writer:** shared strings (deduplicated), numbers as `<v>`, ISO dates/date-times as real date serials with one
+  style per spelling (`yyyy-mm-dd`, `… hh:mm`, `… hh:mm:ss`, with `T` or space) so they come back as written; CR as
+  `&#13;`, control characters and literal `_xHHHH_` as OOXML escapes; leading/trailing spaces `xml:space="preserve"`.
+  Max 1,048,576 rows / 16,384 columns (refused beyond). Checked: every part passes `xmllint`, `qlmanage -t` renders it
+  (Quick Look hangs on a broken workbook, so the test's timeout is the failure), LibreOffice opens it (XLSX → PDF).
+- **XLSX reader:** all worksheets in workbook order (one → a file, several → "<Book> CSV" folder with one file per sheet),
+  shared/inline/rich strings (phonetic runs skipped), cached formula results, booleans TRUE/FALSE, errors as text,
+  numbers at 15 significant digits ("0.30000000000000004" → "0.3"), dates by style (Excel's built-in 14–22/45–47 and
+  custom codes with y/d/h/s) as ISO, 1904 workbooks. Rows padded to the sheet's width like spreadsheet exports. A fast
+  byte scanner for sheets and shared strings (XMLParser for the small parts); any namespace prefix.
+- **JSON:** our own parser/writer: keys in file order, numbers as written (JSONSerialization does neither). Array of
+  objects → header = keys in first-seen order; array of arrays → rows; array of values → column "value"; one object →
+  one row. Nested values become compact JSON text in their cell, null an empty cell. Output: one record per line.
+- **SRT ↔ VTT:** `,` ↔ `.`, SRT numbers ↔ VTT cue ids (non-numeric ids renumbered), `<b>/<i>/<u>` kept, `<font>`, `{\an8}`,
+  VTT classes, voices, ruby, inline timestamps, cue settings, NOTE/STYLE/REGION dropped, `&`/`<` escaped for VTT and
+  decoded back. Windows-1252 SRTs are read.
+- **Numbers** (release CLI, M-series, generated fixtures): 51.6 MB CSV (700k rows) → XLSX 5.1 s (27.6 MB; deflate is half of
+  it), → JSON 1.3 s; XLSX → CSV 5.2 s (byte-equal); JSON → CSV 2.0 s (byte-equal); CSV → ZIP 1.0 s, ZIP → extract 0.1 s,
+  → 7z 30 s (5.2 MB), 7z → extract 0.5 s. Full table in the PR.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is
