@@ -19,11 +19,11 @@ enum UISnapshot {
     }
 
     private static func wheelView(_ labels: [String], caption: String, unavailable: [Int: String],
-                                  clickMode: Bool = false) -> WheelView {
-        let side = WheelLayout(sliceCount: labels.count).diameter
+                                  clickMode: Bool = false, pinned: Int = 0) -> WheelView {
+        let side = WheelLayout(sliceCount: labels.count, pinned: pinned).diameter
         let view = WheelView(frame: NSRect(x: 0, y: 0, width: side, height: side))
         view.appearance = NSAppearance(named: .darkAqua)
-        view.configure(labels: labels, caption: caption, clickMode: clickMode)
+        view.configure(labels: labels, caption: caption, clickMode: clickMode, pinned: pinned)
         view.setUnavailable(unavailable)
         return view
     }
@@ -353,6 +353,71 @@ enum UISnapshot {
         writeRules(to: folder)
         writeTrim(to: folder)
         writeRename(to: folder)
+        writeWheelSettings(to: folder)
+    }
+
+    // MARK: Settings → Wheel (T17t)
+
+    /// Settings → Wheel with made-up settings (nothing read from or written to the real preferences), the wheels
+    /// they give, and `wheel-settings.txt` with each wheel's slices and rings.
+    private static func writeWheelSettings(to folder: URL) {
+        let registry = ToolRegistry.shared
+        let photoTools = registry.sampleWheel(for: .image)
+        let pdfTools = registry.sampleWheel(for: .pdf)
+        var report: [String] = []
+        func describe(_ name: String, _ labels: [String], pinned: Int) {
+            let layout = WheelLayout(sliceCount: labels.count, pinned: pinned)
+            report.append("\(name): \(labels.count) slices, \(layout.rings.count) ring(s)")
+            for (index, ring) in layout.rings.enumerated() {
+                let title = layout.rings.count == 1 ? "ring" : index == 0 ? "inner" : "outer"
+                report.append("  \(title) (\(ring.slices.count)): " + ring.slices.map { labels[$0] }.joined(separator: ", "))
+            }
+        }
+        func shoot(_ config: WheelConfig, wheel: WheelMode, kind: WheelKind, note: String? = nil, as name: String) {
+            let model = WheelSettingsModel(config: config, persist: { _ in }, loadUsage: { WheelUsage() })
+            model.wheel = wheel
+            model.kind = kind
+            model.note = note
+            let view = WheelSettingsView(model: model, reloads: false)
+            writeHosted(view, to: folder, as: name)
+            let preview = model.preview
+            describe("\(name) preview", preview.labels, pinned: preview.pinned)
+            // The wheel itself, as a drag would show it.
+            let wheelView = wheelView(preview.labels, caption: wheel == .tools ? "Tools · 1 file" : "1 file",
+                                      unavailable: [:], pinned: preview.pinned)
+            write(wheelView, to: folder, as: "wheel-\(name.replacingOccurrences(of: "settings-wheel-", with: ""))")
+        }
+
+        // The photo's tools wheel as it ships: two rings since Rename….
+        shoot(WheelConfig(), wheel: .tools, kind: .image, as: "settings-wheel-tools-photo-default")
+        // Read QR and Text (OCR) hidden: back to one ring.
+        var twoHidden = WheelConfig()
+        twoHidden[.tools, .image] = WheelSlicePrefs(hidden: ["read-qr", "ocr-txt"])
+        shoot(twoHidden, wheel: .tools, kind: .image, as: "settings-wheel-tools-photo-2-hidden-one-ring")
+        // The PDF's tools: four page chores pinned to the inner ring, Rename… moved up.
+        var pdfPinned = WheelConfig()
+        var pdfPrefs = WheelSlicePrefs()
+        let pdfIDs = registry.catalog(for: .pdf).map(\.id)
+        for id in ["split-pages", "remove-blank", "compress", "ocr-pdf"] { pdfPrefs.setPinned(true, id, in: pdfIDs) }
+        if let rename = pdfPrefs.listed(pdfIDs).firstIndex(of: RenameTool.toolID) {
+            pdfPrefs.move(pdfIDs, from: [rename], to: 4)
+        }
+        pdfPinned[.tools, .pdf] = pdfPrefs
+        shoot(pdfPinned, wheel: .tools, kind: .pdf, as: "settings-wheel-tools-pdf-4-pinned")
+        // "Use my most-used" on the photo formats, from a made-up history: PNG, WebP, JPG, PDF picked most.
+        let photoFormats = ConversionEngine.shared.catalog(for: WheelKind.image).map(\.id)
+        let uses = ["png": 14, "webp": 9, "jpg": 6, "pdf": 3, "heic": 1]
+        let sampleCount = WheelFilter().formats(ConversionEngine.shared.sampleWheel(for: .image), for: [.jpeg]).items.count
+        var mostUsed = WheelConfig()
+        mostUsed[.formats, .image] = WheelSlicePrefs().usingMostUsed(uses, ids: photoFormats, sliceCount: sampleCount)
+        let pinnedCount = mostUsed[.formats, .image].pinned.count
+        shoot(mostUsed, wheel: .formats, kind: .image,
+              note: pinnedCount > 0 ? "Your \(pinnedCount) most-used pinned to the inner ring, from the history."
+                  : "Your \(uses.count) most-used first, from the history.",
+              as: "settings-wheel-formats-photo-most-used")
+        report.insert("photo tools before Settings: \(photoTools.count), PDF tools: \(pdfTools.count)", at: 0)
+        try? (report.joined(separator: "\n") + "\n")
+            .write(to: folder.appendingPathComponent("wheel-settings.txt"), atomically: true, encoding: .utf8)
     }
 
     // MARK: Rename… window (T17s)
