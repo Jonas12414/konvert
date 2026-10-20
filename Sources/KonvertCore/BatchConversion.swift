@@ -18,12 +18,15 @@ public struct BatchItem: Sendable, Equatable {
     /// Originals an in-place tool replaced, each with the copy taken before (`PreImageStore`). Undo puts them back.
     /// No current tool works in place; Rotate and Strip metadata write "(rotated)" / "(no metadata)" copies.
     public var replaced: [Replacement]
+    /// A tool's note on what it made ("removed 2 of 10 pages"); the history keeps it as the entry's message.
+    public var note: String?
 
-    public init(inputs: [URL], outputs: [URL] = [], status: Status, replaced: [Replacement] = []) {
+    public init(inputs: [URL], outputs: [URL] = [], status: Status, replaced: [Replacement] = [], note: String? = nil) {
         self.inputs = inputs
         self.outputs = outputs
         self.status = status
         self.replaced = replaced
+        self.note = note
     }
 }
 
@@ -51,22 +54,25 @@ public struct BatchResult: Sendable, Equatable {
     public var cancelled: Int
     /// The same outcome per input, in input order (for the history, Undo and Retry).
     public var items: [BatchItem]
+    /// Tools' notes on the files they made ("removed 2 of 10 pages"), in input order.
+    public var notes: [String]
 
     public init(outputs: [URL] = [], errors: [String] = [], texts: [String] = [], skipped: [String] = [], cancelled: Int = 0,
-                items: [BatchItem] = []) {
+                items: [BatchItem] = [], notes: [String] = []) {
         self.outputs = outputs
         self.errors = errors
         self.texts = texts
         self.skipped = skipped
         self.cancelled = cancelled
         self.items = items
+        self.notes = notes
     }
 
     /// Compares the summary. `items` is the per-input breakdown of the same outcome, so it's left out: a test can
     /// still say `result == BatchResult(cancelled: 3)`.
     public static func == (lhs: BatchResult, rhs: BatchResult) -> Bool {
         lhs.outputs == rhs.outputs && lhs.errors == rhs.errors && lhs.texts == rhs.texts && lhs.skipped == rhs.skipped
-            && lhs.cancelled == rhs.cancelled
+            && lhs.cancelled == rhs.cancelled && lhs.notes == rhs.notes
     }
 
     mutating func append(_ other: BatchResult) {
@@ -76,6 +82,7 @@ public struct BatchResult: Sendable, Equatable {
         skipped += other.skipped
         cancelled += other.cancelled
         items += other.items
+        notes += other.notes
     }
 
     /// A failure caused by cancelling (the killed tool, a check before placing the result) isn't an error.
@@ -184,6 +191,7 @@ public extension ToolRegistry {
         for (input, outcome) in zip(inputs, outcomes) {
             let status: BatchItem.Status
             var outputs: [URL] = []
+            var note: String?
             switch outcome {
             case nil: // never started: the batch was cancelled
                 result.cancelled += 1
@@ -191,6 +199,12 @@ public extension ToolRegistry {
             case .success(.file(let url)):
                 result.outputs.append(url)
                 outputs = [url]
+                status = .ok
+            case .success(.noted(let url, let text)):
+                result.outputs.append(url)
+                result.notes.append(text)
+                outputs = [url]
+                note = text
                 status = .ok
             case .success(.text(let text)):
                 result.texts.append(text)
@@ -205,7 +219,7 @@ public extension ToolRegistry {
                 result.errors.append(error.localizedDescription)
                 status = .failed(error.localizedDescription)
             }
-            result.items.append(BatchItem(inputs: [input], outputs: outputs, status: status))
+            result.items.append(BatchItem(inputs: [input], outputs: outputs, status: status, note: note))
         }
         return result
     }

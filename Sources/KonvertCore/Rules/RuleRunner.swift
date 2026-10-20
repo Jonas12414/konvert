@@ -45,6 +45,8 @@ public struct RuleRun: Sendable {
         }
         var text = rule.action.kind == .format ? "\(subject) → \(rule.action.name) \(place)"
             : "\(rule.action.name): \(subject) \(place)"
+        // Remove blank pages: "removed 2 of 10 pages" (one file; a batch would need one per file).
+        if result.notes.count == 1 { text += " · \(result.notes[0])" }
         if !trashed.isEmpty { text += trashed.count == 1 ? " · original in the Trash" : " · originals in the Trash" }
         if trashError != nil { text += " · some originals stayed" }
         return text

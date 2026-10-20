@@ -10,7 +10,8 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 
 1. **⇧-drag** (the main gesture). Hold ⇧ while you drag files or folders, in Finder or anywhere else. The format
    wheel appears at the cursor; drop on a slice. Hold ⇧⌥ for the tools wheel (compress, resize, rotate, strip
-   metadata, trim borders, read QR, OCR; for videos and audio also Trim… and Speed). Settings → Gesture can change ⇧ to ⇧⌃.
+   metadata, trim borders, read QR, OCR; for videos and audio also Trim… and Speed; for PDFs also the page tools:
+   split, rotate 180°, remove blank pages, reverse, extract images). Settings → Gesture can change ⇧ to ⇧⌃.
 2. **Right-click → Services** (Finder). Select files, right-click, open **Services** at the bottom of the menu (some
    macOS versions also list them under **Quick Actions**), then pick:
    - **Convert with Konvert…**: the format wheel opens at the mouse.
@@ -64,13 +65,14 @@ nothing is watched until you add a rule there.
   arrive meanwhile are converted once the Mac is back on power.
 - Rules live in `~/Library/Application Support/Konvert/rules.json`, on this Mac only.
 
-Three rules worth adding (Konvert doesn't add them for you):
+Rules worth adding (Konvert doesn't add them for you):
 
 | Rule | Folder | Files | Action | Output |
 |---|---|---|---|---|
 | HEIC → JPG | `~/Downloads` | extensions `heic, heif` | JPG | next to the original |
 | Screenshots → Compress | `~/Desktop` | extension `png`, name `Screenshot*` (on a German Mac: `Bildschirmfoto*`; both: `Screenshot*, Bildschirmfoto*`) | Compress | next to the original (or move the original to the Trash) |
 | Scans → Searchable PDF | the folder your scanner app saves to | kind PDFs | Searchable PDF | a subfolder such as `Searchable` |
+| Duplex scans → Remove blank pages | the folder your scanner app saves to | kind PDFs | Remove blank pages | a subfolder such as `Clean` |
 
 Point rules at folders where new files simply land. Don't aim them at folders that another tool or script already
 sorts or moves files in and out of.
@@ -97,6 +99,31 @@ still don't appear, check that they're ticked in System Settings → Keyboard �
 - **Speed 0.5× / 1.5× / 2×** (⇧⌥, video and audio): plays the clip slower or faster, the sound keeps its pitch.
   Saved as `<name> (2x speed).<ext>` next to the original. Video is re-encoded at the original bit rate and frame rate.
 - From Terminal: `konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]`, `konvert-cli tool speed-2x clip.mov`.
+
+### PDF page tools
+
+⇧⌥ on a PDF gives 13 tools on two rings. The inner ring holds the page chores:
+
+- **Split pages:** one PDF per page, in a new folder `<name> pages/` (`<name> p01.pdf`, `<name> p02.pdf`, …). Links,
+  notes and each page's rotation are kept.
+- **Rotate ↻** (90° right) and **Rotate 180°:** every page, for a scan fed sideways or upside down. Only the pages'
+  rotation setting changes, so nothing is re-rendered and text stays selectable. `<name> (rotated).pdf`.
+- **Remove blank pages:** drops the empty backs of a duplex scan. A page counts as blank when it has no text, no
+  notes or highlights, and is at least 99.5 % one colour (paper grain, dust and a scanner's shadow line are allowed).
+  A page with a few words of faint text or a page number is kept. `<name> (no blanks).pdf`; the toast says
+  "removed 4 of 12 pages". A PDF without blank pages is left alone.
+- **Reverse pages:** last page first, for scanners that feed back to front. `<name> (reversed).pdf`.
+
+On the outer ring:
+
+- **Extract images:** the pictures inside the PDF at their own resolution, in a folder `<name> images/`
+  (`<name> p03-1.jpg`: page 3, first picture). Photos (JPEG) are copied exactly as stored, other pictures are saved
+  as PNG (with transparency). A picture used on several pages (a logo) is saved once. A PDF without pictures (a letter,
+  a slide deck of shapes) gets every page as a 300 dpi PNG instead; the toast says which happened.
+
+Every result has **Undo** in the toast and in Recent; a folder goes to the Trash as a whole. Folder rules can use all
+of them, e.g. "Scans → Remove blank pages" or "Split pages" on a scan folder. Password-protected PDFs aren't changed.
+From Terminal: `konvert-cli tool split-pages|rotate-right|rotate-180|remove-blank|reverse-pages|extract-images file.pdf`.
 
 ## Smaller files for sending
 

@@ -172,7 +172,9 @@ enum ToolFixture {
         #expect(ids([big]).count <= 10)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
-        #expect(ids([pdf]) == ["compress", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
+        // T17q's page tools: 13 slices, two rings (see PDFPageToolTests).
+        #expect(ids([pdf]) == ["compress", "split-pages", "rotate-right", "rotate-180", "remove-blank", "reverse-pages",
+                               "extract-images", "strip-metadata", "trim"] + Self.textTools)
         // A selection gets the tools every file supports.
         #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
         // BMP can be resized, rotated, trimmed and made a smaller PNG, but there is nothing to compress or strip.

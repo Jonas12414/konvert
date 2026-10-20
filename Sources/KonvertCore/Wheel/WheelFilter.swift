@@ -2,7 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Formats hidden from the ⇧ wheel, per kind of file being dragged (Settings → Wheel), e.g. no ICO/ICNS for photos
-/// while GIF stays on for videos. Only the format wheel is filtered; the tools wheel is short anyway.
+/// while GIF stays on for videos. Only the format wheel is filtered; the tools wheel is short (at most 10 slices for images
+/// and videos; 13 for PDFs since T17q, on two rings).
 /// Also places the archive slices ("→ ZIP / 7z / TAR.GZ", which any file or folder gets): after the file's own
 /// formats and only while the wheel stays one ring, so a photo's ten formats keep their ring and a CSV or a folder
 /// gets them. TAR.XZ only for folders (and archives, where these are conversions and always shown).

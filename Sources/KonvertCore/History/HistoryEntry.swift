@@ -157,7 +157,7 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
                             place: String? = nil, promised: Bool = false) -> [HistoryEntry] {
         result.items.map { item in
             let (status, message): (Result, String?) = switch item.status {
-            case .ok: (.ok, nil)
+            case .ok: (.ok, item.note)
             case .skipped(let reason): (.ok, reason)
             case .failed(let error): (.failed, error)
             case .cancelled: (.cancelled, nil)

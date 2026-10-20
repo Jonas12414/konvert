@@ -146,8 +146,12 @@ public struct RuleMatcher: Sendable {
         case .tool:
             guard let tool = registry.tool(id: rule.action.id), !tool.nameSuffix.isEmpty,
                   let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return false }
-            let prefix = (base + tool.nameSuffix + ".").lowercased()
-            return names.contains { $0.lowercased().hasPrefix(prefix) }
+            let made = (base + tool.nameSuffix).lowercased()
+            // "IMG_1 (compressed).jpg", or the folder Split pages / Extract images make: "Scan pages".
+            return names.contains { name in
+                let name = name.lowercased()
+                return name.hasPrefix(made + ".") || name == made
+            }
         }
     }
 }

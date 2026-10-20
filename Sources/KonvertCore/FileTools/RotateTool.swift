@@ -5,18 +5,30 @@ import PDFKit
 
 /// Turns 90° clockwise without quality loss: JPG/HEIC/TIFF get a new orientation tag (pixels untouched),
 /// PNG/BMP/WebP get their pixels moved, PDFs get each page's rotation, videos their display matrix.
+/// `RotateTool(.half)` ("Rotate 180°", T17q) is for PDFs only: every page's /Rotate goes up by 180, nothing is re-rendered.
 public struct RotateTool: Tool {
-    public let id = "rotate-right"
-    public let name = "Rotate ↻"
+    public enum Turn: Int, Sendable {
+        /// 90° clockwise: images, PDFs, videos.
+        case right = 90
+        /// 180°: PDFs (a scan fed upside down).
+        case half = 180
+    }
+
+    public let turn: Turn
+    public var id: String { turn == .right ? "rotate-right" : "rotate-180" }
+    public var name: String { turn == .right ? "Rotate ↻" : "Rotate 180°" }
     public let nameSuffix = " (rotated)"
 
     /// Formats whose orientation tag every common viewer honours.
     static let tagRotated: Set<Format> = [.jpg, .heic, .tiff]
 
-    public init() {}
+    public init(_ turn: Turn = .right) {
+        self.turn = turn
+    }
 
     public func applies(to input: ToolInput) -> Bool {
-        switch input {
+        if turn == .half { return input == .pdf }
+        return switch input {
         case .pdf, .video: true
         default: input.editableImage != nil
         }
@@ -25,16 +37,17 @@ public struct RotateTool: Tool {
     public func run(_ request: ToolRequest) async throws -> ToolOutcome {
         switch ToolInput.of(request.input) {
         case .pdf:
-            guard let document = PDFDocument(url: request.input) else { throw ConversionError.unreadable(request.input.lastPathComponent) }
-            guard !document.isLocked else { throw ConversionError.unsupported("password-protected \(request.input.lastPathComponent)") }
+            // The page dictionary's /Rotate: the content stream stays as it is.
+            let document = try PDFPages.open(request.input)
             for index in 0..<document.pageCount {
+                try Task.checkCancellation()
                 guard let page = document.page(at: index) else { continue }
-                page.rotation = (page.rotation + 90) % 360
+                page.rotation = (page.rotation + turn.rawValue) % 360
             }
-            guard document.write(to: request.output) else { throw ConversionError.encodeFailed("PDF") }
-        case .video:
+            try PDFPages.write(document, to: request.output)
+        case .video where turn == .right:
             try await MediaOps.rotateRight(request)
-        case .image(let format?) where ImageOps.editable.contains(format):
+        case .image(let format?) where turn == .right && ImageOps.editable.contains(format):
             try await rotateImage(format, request)
         default:
             throw ConversionError.unsupported("\(request.input.lastPathComponent) with \(name)")

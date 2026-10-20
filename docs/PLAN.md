@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). Open: manual crop | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, gesture untested |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
@@ -460,6 +460,61 @@ ends on frame 212 (8.48 s), ±1; stream durations (video vs audio) agree within 
 
 **Open:** trimming a promised clip (Photos) would need the window after the drop; several clips at once; a "split
 here"; motion-interpolated slow motion; Speed for promised files works (no window), but goes to ~/Downloads.
+
+## PDF page tools (T17q)
+
+Five ⇧⌥ tools for PDFs, PDFKit/CoreGraphics only (nothing installed), each in `konvert-cli tool <id>`, the matrix, folder
+rules, the history and Undo. Like every PDF tool they run in the `konvert-cli tool --json` child (`runIsolated`).
+- **Split pages** (`split-pages`, `SplitPagesTool`): a copy of each page into its own `PDFDocument` (inserting the page
+  itself would take it out of the source), the document info copied along, written into the work folder's `pages/`,
+  which the registry places as `<name> pages` (a folder: `OutputNaming` with no extension, ` 2` when it exists).
+  Files `<name> p01.pdf`: zero-padded to the page count, at least two digits (`p001` from 100 pages). One-page PDF:
+  "nothing to gain". Progress per page (also restarts the child's 60 s clock).
+- **Rotate 180°** (`rotate-180`, `RotateTool(.half)`, PDFs only): `PDFPage.rotation` += 180, i.e. the page dictionary's
+  /Rotate; content streams aren't touched (tested: text layer kept, no image XObjects appear, CGPDF reads 180/270).
+  Rotate ↻ (`rotate-right`) already did the same with 90 for PDFs; `RotateTool(.right)` is unchanged for images/video.
+- **Remove blank pages** (`remove-blank`, `RemoveBlankPagesTool` + `BlankPage`): a page is blank when it has no text
+  layer (`page.string` empty), no annotation other than links/popups, and its 72 dpi rendering on white is ≥ 99.5 % one
+  colour: the background is the per-channel median (histograms), a pixel is "ink" when any channel is more than 24/255
+  off it. **Anti-false-positive:** additionally no 12 × 12 px tile (≈ 4 mm, half-tile steps, summed-area table) inside
+  a 3 % edge margin may hold ≥ 8 % ink. One line of faint text or a page number is far below 0.5 % of a page, but it
+  is a cluster; grain and dust are spread out; the edge margin lets a duplex scanner's shadow line through. Tested
+  with a generated scan (paper 240 ± 8, 30 specks, a 2 px shadow: blank), the same paper with two lines of #A6A6A6
+  11 pt text (0.19 % ink, so kept only by the cluster check), a yellowish page with one 9 pt word (< 0.1 %: kept).
+  The pages are removed from the opened document (bookmarks to them dangle, as in Preview). No blank page, or only
+  blank pages: "nothing to gain", no file. Result note "removed N of M pages".
+- **Reverse pages** (`reverse-pages`): `exchangePage(at:withPageAt:)` for the first half. One page: nothing to gain.
+- **Extract images** (`extract-images`, `ExtractImagesTool` + `PDFImageExtractor`): CGPDF walk of each page's
+  /Resources (inherited from the page tree when missing) → /XObject, into form XObjects (depth ≤ 8), image and form
+  streams de-duplicated by address (a logo on every page is written once). `CGPDFStreamCopyData` hands back
+  `.jpegEncoded` / `.JPEG2000` streams undecoded → written byte for byte as `.jpg` / `.jp2` (tested: identical to the
+  JPEG inside a hand-written PDF). `.raw` samples are decoded: DeviceGray/RGB/CMYK, CalGray/CalRGB, ICCBased (the
+  profile, else the device space for N), Indexed (expanded via the lookup table, 1/2/4/8 bit), named colour spaces
+  from the resources, 1/2/4-bit grey, 16-bit (big-endian), /Decode arrays, ImageMask stencils (black on white),
+  /SMask → straight alpha (resampled when its size differs) → PNG; CMYK drawn into sRGB first. Not decoded (counted,
+  "N couldn't be read" in the note): Lab, Separation, DeviceN, colour < 8 bit. Skipped: images under 8 px a side,
+  inline images (`BI … EI` in the content stream). Names `<name> p03-2.jpg` (page, place on the page in resource-name
+  order). No image written at all → every page rendered at 300 dpi to PNG (`<name> p01.png`), note "no embedded
+  images: N pages at 300 dpi".
+- **Notes in the toast** (`ToolOutcome.noted(URL, String)`): `run` keeps the note while placing the file,
+  `ChildResult.note` carries it through the child, `runAll` collects `BatchResult.notes` and `BatchItem.note`, the
+  history keeps it as the entry's `message`, the toast appends it for one file ("Scan (no blanks).pdf · removed 4 of
+  12 pages · 1.8 MB", also in a rule's toast), the CLI prints it after the path and the matrix after the size.
+- **Folder rules:** every PDF tool is offered (`RuleActions.tools`); `RuleMatcher.outputExists` also knows the folder
+  outputs (`<name> pages`, `<name> images`), so a split rule doesn't split the same file twice.
+- **Wheel:** a PDF now has 13 tools, so two rings. Order (the registry's, so images and videos are unchanged): inner
+  Compress, Split pages, Rotate ↻, Rotate 180°, Remove blank pages, Reverse pages; outer Extract images, Strip
+  metadata, Trim borders, Read QR, Copy text, Text (OCR), Searchable PDF. One ring would have meant dropping three
+  existing tools from PDFs or opening the file in the wheel path to hide page tools for one-page PDFs (`applies(to:)`
+  must stay type-only: PDFKit in the app process on a hostile file). The snapshot writes `tools-pdf.txt`. Click mode:
+  on two rings the slice digits now sit 6 pt from the slice's inner edge (11 before), so two-line labels ("Split
+  pages", "Remove blank pages") don't run into them; one-ring wheels are unchanged.
+- **Tests** (`PDFPageToolTests`, under the serialized `ToolRegistryTests`): fixtures drawn in-test (CoreText pages with
+  a text layer, empty pages, 75 dpi scan bitmaps, a translucent image with a soft mask, a JPEG drawn by Quartz, and a
+  hand-written PDF with a /DCTDecode stream). `KONVERT_PDFTOOLS_SAMPLES=<dir> Scripts/test.sh --filter
+  writesPDFToolSamplesWhenAsked` writes them as files for the CLI.
+- **Open:** page ranges ("pages 3–5"), merge/interleave two scans (front + back stacks), rotate single pages, a
+  per-tool hide list for the ⇧⌥ wheel (would bring PDFs back to one ring), inline images, Lab/DeviceN images.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

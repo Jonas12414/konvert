@@ -2,7 +2,7 @@
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files or folders → format wheel → drop.
 Hold ⇧⌥ instead → tools wheel (compress, smaller PNG, resize, rotate, strip metadata, trim borders, read QR, OCR: copy
-text / text / searchable PDF).
+text / text / searchable PDF; for PDFs also split pages, rotate 180°, remove blank pages, reverse pages, extract images).
 Ways in without the gesture (T17l): Finder right-click → Services ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy
 Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click mode (click, arrows + Return, 1–9/0, Esc).
 Every run is logged (T17n, `~/Library/Application Support/Konvert/history.jsonl`, last 200): the done toast offers Undo (also
@@ -12,6 +12,8 @@ Folder rules (T17o, opt-in, none by default): Settings → Rules watches folders
 tool on each new file that matches, with a toast (Undo button), history and "Rules: N active · Pause all" in the menu bar.
 Trim… and Speed (T17p): ⇧⌥ on one video/audio file → "Trim…" opens a trim window (filmstrip/waveform, in/out handles,
 frame keys, fast keyframe copy or exact re-encode) → `<name> (trimmed).<ext>`; "Speed 0.5×/1.5×/2×" retimes with pitch kept.
+PDF page tools (T17q): ⇧⌥ on a PDF → Split pages (`<name> pages/`), Rotate 180°, Remove blank pages (toast "removed N of
+M pages"), Reverse pages, Extract images (`<name> images/`, JPEG streams as-is, else PNG; no images → pages at 300 dpi).
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -42,6 +44,9 @@ $(Scripts/swift.sh build --show-bin-path)/konvert-cli watch <temp folder> --to j
 #   registration). Never use Scripts/run.sh in a worker: its pkill matches /Applications/Konvert.app too.
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
 KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked  # T17m: 3 screenshots, gradient, margins PNG/PDF, landscape JPG
+KONVERT_PDFTOOLS_SAMPLES=<dir> Scripts/test.sh --filter writesPDFToolSamplesWhenAsked   # T17q: duplex scan with blanks, JPEG PDF, catalog, letter
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool remove-blank scan.pdf   # T17q; also split-pages, rotate-180,
+#   reverse-pages, extract-images. Tools with a note print it after the path ("removed 4 of 10 pages"); --json adds "note".
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]   # T17p: prints the result
 #   and where it really starts (fast: the keyframe at or before --in); `tool speed-0.5x|speed-1.5x|speed-2x clip.mov`
@@ -173,6 +178,20 @@ ships without module files here.
   (AVPlayerLayer, no controls so no key handling)); `AppModel.run` → `openTrim` for interactive tools, `exportTrim` runs
   the tool through `registry.runAll` with `options.trim` (toast with Undo, history, Retry reopens the window). See
   docs/PLAN.md "Trim and Speed (T17p)".
+- T17q PDF page tools (PDFKit/CoreGraphics only, all PDFs go through the isolated child like every PDF tool):
+  `FileTools/PDFPageTools` (`PDFPages` (open unlocked, write, `number` = page number padded to the page count, ≥ 2
+  digits), `SplitPagesTool` (`split-pages`: a page copy per `PDFDocument` into the work folder's `pages/`, placed as the
+  folder `<name> pages`), `ReversePagesTool` (`reverse-pages`), `RemoveBlankPagesTool` (`remove-blank`, returns
+  `.noted(file, "removed N of M pages")`) + `BlankPage` (no text layer, no annotation but links/popups, 72 dpi render
+  ≥ 99.5 % within 24/255 of the per-channel median, and no ink cluster: no 12 px tile inside a 3 % edge margin with
+  ≥ 8 % ink; `measure` for tests)), `RotateTool(.half)` (`rotate-180`, PDFs only, /Rotate += 180; `.right` unchanged),
+  `FileTools/PDFImages` (`ExtractImagesTool` (`extract-images` → folder `<name> images`, `<name> p03-2.jpg`; no images →
+  pages at 300 dpi PNG), `PDFImageExtractor` (CGPDF: page /Resources, inherited, /XObject, forms ≤ 8 deep, dedupe by
+  stream address; `.jpegEncoded`/`.JPEG2000` copied byte for byte, `.raw` decoded via `PDFColorSpace` (gray/RGB/CMYK/
+  ICCBased/Indexed/named), /Decode, ImageMask, /SMask → alpha → PNG)). `ToolOutcome.noted(URL, String)` (`file`, `note`)
+  carries a note: `ChildResult.note`, `BatchResult.notes`, `BatchItem.note` → `HistoryEntry.message`, the app toast and
+  `RuleRun.toast` (one file), the CLI and matrix. `RuleMatcher.outputExists` knows folder outputs. A PDF's ⇧⌥ wheel has
+  13 slices (two rings, page chores inside). See docs/PLAN.md "PDF page tools (T17q)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -183,6 +202,7 @@ ships without module files here.
   data suites are serialized too (dozens of tar/ditto/qlmanage/LibreOffice runs at once made
   `partialDeliveryConvertsWhatArrived` miss its 2 s). T17m's suites hang off one serialized `SmallerFilesTests` with the
   lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.
+  T17q's `PDFPageToolTests` hang off the serialized `ToolRegistryTests` (`extension ToolRegistryTests`).
 - New ffmpeg outputs are gated by `FFmpegCapabilities` (hidden when the encoder is missing) and tested with an injected
   list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
