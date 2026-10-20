@@ -1,5 +1,43 @@
 import Foundation
 
+/// What happened to one input of a batch (or, for "1 PDF" and packing, to the inputs that became one file). The
+/// history logs these, and Undo and Retry work from them.
+public struct BatchItem: Sendable, Equatable {
+    public enum Status: Sendable, Equatable {
+        case ok
+        /// A tool had nothing to gain ("already as small as it gets"): nothing was made, nothing went wrong.
+        case skipped(String)
+        case failed(String)
+        case cancelled
+    }
+
+    public var inputs: [URL]
+    /// Files made for these inputs (none for text results such as Read QR).
+    public var outputs: [URL]
+    public var status: Status
+    /// Originals an in-place tool replaced, each with the copy taken before (`PreImageStore`). Undo puts them back.
+    /// No current tool works in place; Rotate and Strip metadata write "(rotated)" / "(no metadata)" copies.
+    public var replaced: [Replacement]
+
+    public init(inputs: [URL], outputs: [URL] = [], status: Status, replaced: [Replacement] = []) {
+        self.inputs = inputs
+        self.outputs = outputs
+        self.status = status
+        self.replaced = replaced
+    }
+}
+
+/// A file an in-place tool changed, and where its original was copied first.
+public struct Replacement: Sendable, Equatable {
+    public var original: URL
+    public var preImage: URL
+
+    public init(original: URL, preImage: URL) {
+        self.original = original
+        self.preImage = preImage
+    }
+}
+
 /// Outputs and user-facing error messages of a batch of conversions or tool runs.
 public struct BatchResult: Sendable, Equatable {
     public var outputs: [URL]
@@ -11,13 +49,24 @@ public struct BatchResult: Sendable, Equatable {
     /// Inputs that weren't finished because the batch was cancelled (Esc, a click on the toast). Their partial
     /// results died with their work folders; finished ones stay in `outputs`.
     public var cancelled: Int
+    /// The same outcome per input, in input order (for the history, Undo and Retry).
+    public var items: [BatchItem]
 
-    public init(outputs: [URL] = [], errors: [String] = [], texts: [String] = [], skipped: [String] = [], cancelled: Int = 0) {
+    public init(outputs: [URL] = [], errors: [String] = [], texts: [String] = [], skipped: [String] = [], cancelled: Int = 0,
+                items: [BatchItem] = []) {
         self.outputs = outputs
         self.errors = errors
         self.texts = texts
         self.skipped = skipped
         self.cancelled = cancelled
+        self.items = items
+    }
+
+    /// Compares the summary. `items` is the per-input breakdown of the same outcome, so it's left out: a test can
+    /// still say `result == BatchResult(cancelled: 3)`.
+    public static func == (lhs: BatchResult, rhs: BatchResult) -> Bool {
+        lhs.outputs == rhs.outputs && lhs.errors == rhs.errors && lhs.texts == rhs.texts && lhs.skipped == rhs.skipped
+            && lhs.cancelled == rhs.cancelled
     }
 
     mutating func append(_ other: BatchResult) {
@@ -26,6 +75,7 @@ public struct BatchResult: Sendable, Equatable {
         texts += other.texts
         skipped += other.skipped
         cancelled += other.cancelled
+        items += other.items
     }
 
     /// A failure caused by cancelling (the killed tool, a check before placing the result) isn't an error.
@@ -47,40 +97,57 @@ public extension ConversionEngine {
     ) async -> BatchResult {
         guard !inputs.isEmpty else { return BatchResult() }
         if format == .combinedPDF {
-            do { return BatchResult(outputs: [try await combineToPDFIsolated(inputs, options: options, into: directory)]) }
-            catch let error where BatchResult.isCancellation(error) { return BatchResult(cancelled: inputs.count) }
-            catch { return BatchResult(errors: [error.localizedDescription]) }
+            return await Self.together(inputs) { try await self.combineToPDFIsolated(inputs, options: options, into: directory) }
         }
         if packsTogether(inputs, as: format) {
             // Several files and folders → one archive (tar/ditto are child processes already).
-            do { return BatchResult(outputs: [try await pack(inputs, as: format, options: options, into: directory)]) }
-            catch let error where BatchResult.isCancellation(error) { return BatchResult(cancelled: inputs.count) }
-            catch { return BatchResult(errors: [error.localizedDescription]) }
+            return await Self.together(inputs) { try await self.pack(inputs, as: format, options: options, into: directory) }
         }
 
         var result = BatchResult()
-        await withTaskGroup(of: Result<URL, any Error>.self) { group in
-            var queue = inputs.makeIterator()
+        var items = [BatchItem?](repeating: nil, count: inputs.count)
+        await withTaskGroup(of: (Int, Result<URL, any Error>).self) { group in
+            var queue = inputs.enumerated().makeIterator()
             func enqueue() {
-                guard !Task.isCancelled, let url = queue.next() else { return }
+                guard !Task.isCancelled, let (index, url) = queue.next() else { return }
                 group.addTask {
-                    do { return .success(try await self.convertIsolated(url, to: format, options: options, into: directory)) }
-                    catch { return .failure(error) }
+                    do { return (index, .success(try await self.convertIsolated(url, to: format, options: options, into: directory))) }
+                    catch { return (index, .failure(error)) }
                 }
             }
             for _ in 0..<max(1, maxParallel) { enqueue() }
-            while let next = await group.next() {
+            while let (index, next) = await group.next() {
                 switch next {
-                case .success(let url): result.outputs.append(url)
-                case .failure(let error) where BatchResult.isCancellation(error): result.cancelled += 1
-                case .failure(let error): result.errors.append(error.localizedDescription)
+                case .success(let url):
+                    result.outputs.append(url)
+                    items[index] = BatchItem(inputs: [inputs[index]], outputs: [url], status: .ok)
+                case .failure(let error) where BatchResult.isCancellation(error):
+                    result.cancelled += 1
+                    items[index] = BatchItem(inputs: [inputs[index]], status: .cancelled)
+                case .failure(let error):
+                    result.errors.append(error.localizedDescription)
+                    items[index] = BatchItem(inputs: [inputs[index]], status: .failed(error.localizedDescription))
                 }
                 enqueue()
             }
         }
         // Inputs never started because the batch was cancelled.
         result.cancelled += inputs.count - result.outputs.count - result.errors.count - result.cancelled
+        result.items = items.enumerated().map { index, item in item ?? BatchItem(inputs: [inputs[index]], status: .cancelled) }
         return result
+    }
+
+    /// "1 PDF" and packing: all inputs become one file, so they share one item.
+    private static func together(_ inputs: [URL], _ make: () async throws -> URL) async -> BatchResult {
+        do {
+            let output = try await make()
+            return BatchResult(outputs: [output], items: [BatchItem(inputs: inputs, outputs: [output], status: .ok)])
+        } catch let error where BatchResult.isCancellation(error) {
+            return BatchResult(cancelled: inputs.count, items: [BatchItem(inputs: inputs, status: .cancelled)])
+        } catch {
+            return BatchResult(errors: [error.localizedDescription],
+                               items: [BatchItem(inputs: inputs, status: .failed(error.localizedDescription))])
+        }
     }
 }
 
@@ -114,15 +181,31 @@ public extension ToolRegistry {
             }
         }
         var result = BatchResult()
-        for outcome in outcomes {
+        for (input, outcome) in zip(inputs, outcomes) {
+            let status: BatchItem.Status
+            var outputs: [URL] = []
             switch outcome {
-            case nil: result.cancelled += 1 // never started: the batch was cancelled
-            case .success(.file(let url)): result.outputs.append(url)
-            case .success(.text(let text)): result.texts.append(text)
-            case .failure(let error) where BatchResult.isCancellation(error): result.cancelled += 1
-            case .failure(ConversionError.nothingToGain(let message)): result.skipped.append(message)
-            case .failure(let error): result.errors.append(error.localizedDescription)
+            case nil: // never started: the batch was cancelled
+                result.cancelled += 1
+                status = .cancelled
+            case .success(.file(let url)):
+                result.outputs.append(url)
+                outputs = [url]
+                status = .ok
+            case .success(.text(let text)):
+                result.texts.append(text)
+                status = .ok
+            case .failure(let error) where BatchResult.isCancellation(error):
+                result.cancelled += 1
+                status = .cancelled
+            case .failure(ConversionError.nothingToGain(let message)):
+                result.skipped.append(message)
+                status = .skipped(message)
+            case .failure(let error):
+                result.errors.append(error.localizedDescription)
+                status = .failed(error.localizedDescription)
             }
+            result.items.append(BatchItem(inputs: [input], outputs: outputs, status: status))
         }
         return result
     }

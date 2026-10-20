@@ -55,6 +55,147 @@ enum UISnapshot {
         try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
+    private static func writeToast(_ view: ToastView, to folder: URL, as name: String) {
+        let host = NSHostingView(rootView: view)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .darkGray
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    /// The done toast's click routing without a mouse, wired like `ToastController.render`: synthetic clicks on the
+    /// Undo button and on the text. Also which key the ⌘Z hot key would use in the current keyboard layout.
+    private static func writeToastClickCheck(to file: URL) {
+        let clickView = ToastClickView()
+        let host = NSHostingView(rootView: ToastView(text: "IMG_2041.jpg · 2.4 MB", style: .done, hint: .reveal, showsUndo: true,
+                                                     onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
+        let size = host.fittingSize
+        clickView.frame = NSRect(origin: .zero, size: size)
+        clickView.setContent(host, size: size)
+        let window = NSWindow(contentRect: clickView.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = clickView
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3)) // SwiftUI reports the button's frame after layout
+        var clicked = "nothing"
+        clickView.onClick = { clicked = "reveal in Finder" }
+        clickView.onUndo = { clicked = "Undo" }
+        func click(x: CGFloat, yFromTop: CGFloat) -> String {
+            clicked = "nothing"
+            guard let event = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: x, y: size.height - yFromTop),
+                                                 modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+            else { return "no event" }
+            clickView.mouseUp(with: event)
+            return clicked
+        }
+        var lines = ["done toast with Undo, \(Int(size.width)) × \(Int(size.height)) pt"]
+        if let frame = clickView.undoFrame {
+            lines.append("Undo button reported at x \(Int(frame.minX))–\(Int(frame.maxX)), y \(Int(frame.minY))–\(Int(frame.maxY)) (from the top left)")
+            lines.append("click on Undo → \(click(x: frame.midX, yFromTop: frame.midY))")
+            lines.append("click on the text → \(click(x: 60, yFromTop: size.height / 2))")
+        } else {
+            lines.append("Undo button frame NOT reported: a click anywhere would reveal in Finder")
+        }
+        let code = UndoKey.keyCode(typing: "z")
+        lines.append("⌘Z hot key: virtual key \(code.map(String.init) ?? "none, falls back to kVK_ANSI_Z (6)") types \"z\" in the current layout")
+        try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    // MARK: Recent submenu (T17n)
+
+    /// Runs as the history would hold them after a morning of use; the files don't exist.
+    static func sampleRuns(now: Date) -> [HistoryRun] {
+        let made = FileIdentity(size: 2_400_000, device: 1, inode: 1, modified: 0, isFolder: false)
+        func entry(_ inputs: [String], _ action: HistoryEntry.Action, minutesAgo: Double, batch: UUID = UUID(),
+                   result: HistoryEntry.Result = .ok, message: String? = nil, outputs: [String] = [],
+                   undone: Bool = false) -> HistoryEntry {
+            HistoryEntry(time: now.addingTimeInterval(-minutesAgo * 60), batch: batch, action: action, inputs: inputs,
+                         outputs: outputs.map { HistoryEntry.Output(path: $0, file: made) }, result: result,
+                         message: message, undone: undone ? now : nil)
+        }
+        let pictures = "/Users/you/Pictures/"
+        let batch = UUID()
+        var entries = [
+            entry(["/Users/you/Desktop/Kassenbon.jpg"], .tool(CopyTextTool()), minutesAgo: 26 * 60),
+            entry((1...3).map { "\(pictures)Holiday \($0).jpg" }, .format(.combinedPDF), minutesAgo: 25 * 60,
+                  outputs: ["\(pictures)Combined.pdf"], undone: true),
+            entry(["/Users/you/Movies/clip.mov"], .format(.mp4), minutesAgo: 5 * 60, outputs: ["/Users/you/Movies/clip.mp4"]),
+            entry(["/Users/you/Documents/Quarterly report.docx"], .format(.pdf), minutesAgo: 3 * 60 + 5, result: .failed,
+                  message: "Couldn't convert Quarterly report.docx (took too long)"),
+            entry(["/Users/you/Desktop/Screenshot 2026-10-20 at 09.41.12.png"], .tool(CompressTool()), minutesAgo: 62,
+                  outputs: ["/Users/you/Desktop/Screenshot 2026-10-20 at 09.41.12 (compressed).png"]),
+        ]
+        entries += (2001...2040).map {
+            entry(["\(pictures)IMG_\($0).HEIC"], .format(.jpg), minutesAgo: 14, batch: batch, outputs: ["\(pictures)IMG_\($0).jpg"])
+        }
+        entries.append(entry(["\(pictures)IMG_2041.HEIC"], .format(.jpg), minutesAgo: 2, outputs: ["\(pictures)IMG_2041.jpg"]))
+        return HistoryRun.runs(entries)
+    }
+
+    /// The menu-bar menu with Recent open, and one run's submenu. AppKit menus can't be captured off screen, so this
+    /// draws them, with the same lines and actions as `MenuContent` (`HistoryRun.menuTitle`, `RecentMenu`).
+    private static func writeRecentMenu(to folder: URL) {
+        let now = Date()
+        let runs = Array(sampleRuns(now: now).prefix(RecentMenu.maxRuns))
+        var report = ["Recent (\(runs.count) runs, newest first)"]
+        for run in runs {
+            report.append("  \(run.menuTitle(now: now))")
+            if let detail = RecentMenu.detail(for: run) { report.append("      \(detail)  [disabled]") }
+            for action in RecentMenu.actions(for: run) { report.append("      \(action.rawValue)") }
+        }
+        report += ["  ──", "  \(RecentMenu.clear)"]
+        try? (report.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("recent-menu.txt"),
+                                                            atomically: true, encoding: .utf8)
+        if let newest = runs.first {
+            writeMenu(runs: runs, open: newest, now: now, to: folder, as: "menu-recent-undo")
+        }
+        if let failed = runs.first(where: { $0.canRetry }) {
+            writeMenu(runs: runs, open: failed, now: now, to: folder, as: "menu-recent-failed-retry")
+        }
+    }
+
+    private static func writeMenu(runs: [HistoryRun], open: HistoryRun, now: Date, to folder: URL, as name: String) {
+        let main: [MenuDrawing.Row] = [
+            .init("Enabled", checked: true), .init("Hold ⇧ while dragging files", enabled: false),
+            .init("Hold ⇧⌥ for tools", enabled: false),
+            .init("Or right-click files → Services → Convert with Konvert…", enabled: false),
+            .init("Or drop files on this icon (⌥ for tools)", enabled: false), .separator,
+            .init(RecentMenu.title, highlighted: true, submenu: true), .separator,
+            .init("Settings…", shortcut: "⌘,"), .init("Quit Konvert", shortcut: "⌘Q"),
+        ]
+        let recent = runs.map { MenuDrawing.Row($0.menuTitle(now: now), highlighted: $0.id == open.id, submenu: true) }
+            + [.separator, .init(RecentMenu.clear)]
+        let actions = (RecentMenu.detail(for: open).map { [MenuDrawing.Row($0, enabled: false)] } ?? [])
+            + RecentMenu.actions(for: open).map { MenuDrawing.Row($0.rawValue, enabled: RecentMenu.isEnabled($0, for: open)) }
+        let recentTop = MenuDrawing.top(of: main.firstIndex { $0.title == RecentMenu.title } ?? 0, in: main)
+        let runTop = recentTop + MenuDrawing.top(of: runs.firstIndex { $0.id == open.id } ?? 0, in: recent)
+        let widths: (main: CGFloat, recent: CGFloat, run: CGFloat) = (370, 450, 380)
+        let drawing = ZStack(alignment: .topLeading) {
+            MenuDrawing(rows: main, width: widths.main)
+            MenuDrawing(rows: recent, width: widths.recent).offset(x: widths.main - 6, y: recentTop - 5)
+            MenuDrawing(rows: actions, width: widths.run).offset(x: widths.main + widths.recent - 12, y: runTop - 5)
+        }
+        .frame(width: widths.main + widths.recent + widths.run, height: max(MenuDrawing.height(of: main),
+                                                                            recentTop + MenuDrawing.height(of: recent),
+                                                                            runTop + MenuDrawing.height(of: actions)),
+               alignment: .topLeading)
+        .padding(12)
+        .background(Color(nsColor: .darkGray))
+        let host = NSHostingView(rootView: drawing)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        write(host, to: folder, as: name)
+    }
+
     static func render(into folder: URL) {
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map(\.name)
@@ -137,17 +278,31 @@ enum UISnapshot {
             ("toast-sdr-progress", "Converting to SDR MP4… 42 %", .working, .cancel),
         ]
         for toast in toasts {
-            let host = NSHostingView(rootView: ToastView(text: toast.text, style: toast.style, hint: toast.hint))
-            let size = host.fittingSize
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.backgroundColor = .darkGray
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(toast.name).png"))
+            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint), to: folder, as: toast.name)
         }
+        // T17n: Undo in the toast (button + ⌘Z), what Undo says afterwards, and the Recent submenu.
+        let photos = (2041...2080).map { URL(fileURLWithPath: "/Users/you/Pictures/IMG_\($0).jpg") }
+        var undone = UndoReport()
+        undone.trashed = photos
+        var leftAlone = UndoReport()
+        leftAlone.trashed = Array(photos.dropFirst())
+        leftAlone.skipped = [.init(name: "IMG_2041.jpg", reason: "changed since")]
+        var nothing = UndoReport()
+        nothing.skipped = [.init(name: "IMG_2041.jpg", reason: "moved or deleted since")]
+        let undoToasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?, undo: Bool)] = [
+            ("toast-done-undo", "IMG_2041.jpg · 2.4 MB", .done, .reveal, true),
+            ("toast-batch-undo", "40 files → JPG · 96.3 MB", .done, .reveal, true),
+            ("toast-partly-failed-undo", "39 done, 1 failed: Couldn't read IMG_2077.HEIC", .failed, nil, true),
+            ("toast-undone", undone.toast, .done, nil, false),
+            ("toast-undo-left-alone", leftAlone.toast, .info, nil, false),
+            ("toast-undo-nothing", nothing.toast, .info, nil, false),
+        ]
+        for toast in undoToasts {
+            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),
+                       to: folder, as: toast.name)
+        }
+        writeRecentMenu(to: folder)
+        writeToastClickCheck(to: folder.appendingPathComponent("toast-clicks.txt"))
         // Settings with the "Ways in" section (reads the current preferences, changes nothing).
         let settings = NSHostingView(rootView: SettingsView())
         let settingsWindow = NSWindow(contentRect: NSRect(origin: .zero, size: settings.fittingSize), styleMask: .borderless,
@@ -156,5 +311,83 @@ enum UISnapshot {
         settingsWindow.contentView = settings
         settings.layoutSubtreeIfNeeded()
         write(settings, to: folder, as: "settings-ways-in")
+    }
+}
+
+/// A drawn NSMenu (rows of 22 pt, separators of 11 pt) for the snapshot.
+private struct MenuDrawing: View {
+    struct Row: Identifiable {
+        let id = UUID()
+        var title: String
+        var enabled = true
+        var highlighted = false
+        var submenu = false
+        var checked = false
+        var shortcut: String?
+        var isSeparator = false
+
+        init(_ title: String, enabled: Bool = true, highlighted: Bool = false, submenu: Bool = false, checked: Bool = false,
+             shortcut: String? = nil) {
+            self.title = title
+            self.enabled = enabled
+            self.highlighted = highlighted
+            self.submenu = submenu
+            self.checked = checked
+            self.shortcut = shortcut
+        }
+
+        static var separator: Row {
+            var row = Row("")
+            row.isSeparator = true
+            return row
+        }
+    }
+
+    static let rowHeight: CGFloat = 22
+    static let separatorHeight: CGFloat = 11
+    static let inset: CGFloat = 5
+
+    let rows: [Row]
+    let width: CGFloat
+
+    /// The y of a row's top inside the menu.
+    static func top(of index: Int, in rows: [Row]) -> CGFloat {
+        inset + rows.prefix(index).reduce(0) { $0 + ($1.isSeparator ? separatorHeight : rowHeight) }
+    }
+
+    static func height(of rows: [Row]) -> CGFloat { top(of: rows.count, in: rows) + inset }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows) { row in
+                if row.isSeparator {
+                    Rectangle().fill(Color.primary.opacity(0.15)).frame(height: 1)
+                        .padding(.horizontal, 10).frame(height: Self.separatorHeight)
+                } else {
+                    HStack(spacing: 0) {
+                        Text(row.checked ? "✓" : "").frame(width: 20)
+                        Text(row.title).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        if let shortcut = row.shortcut {
+                            Text(shortcut).foregroundStyle(row.highlighted ? Color.white : Color.secondary)
+                        }
+                        if row.submenu {
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        }
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(row.highlighted ? Color.white : row.enabled ? Color.primary : Color.primary.opacity(0.35))
+                    .padding(.horizontal, 6)
+                    .frame(height: Self.rowHeight)
+                    .background(row.highlighted ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                    .padding(.horizontal, Self.inset)
+                }
+            }
+        }
+        .padding(.vertical, Self.inset)
+        .frame(width: width, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.2)))
+        .shadow(radius: 6)
     }
 }

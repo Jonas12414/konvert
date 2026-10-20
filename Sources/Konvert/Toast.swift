@@ -7,7 +7,8 @@ enum ToastStyle {
 }
 
 /// Small status capsule near the bottom of the screen the cursor is on. Clickable without activating Konvert:
-/// a running conversion cancels, a finished one shows its files in Finder, anything else goes away.
+/// a running conversion cancels, a finished one shows its files in Finder, anything else goes away. A finished one
+/// can also offer Undo (its button, or ⌘Z while the toast is up).
 @MainActor
 final class ToastController {
     private lazy var panel: NSPanel = {
@@ -27,6 +28,7 @@ final class ToastController {
     private var workingText = ""
     private var shownPercent = -1
     private var action: (() -> Void)?
+    private var undoAction: (() -> Void)?
     private var hint: ToastHint?
 
     /// Updates the running toast with a percentage, at most once per percent.
@@ -37,24 +39,41 @@ final class ToastController {
         render("\(workingText) \(percent) %", style: .working)
     }
 
-    /// - Parameter onClick: what a click does (cancel, reveal in Finder); without one a click just hides the toast.
-    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil) {
+    /// - Parameters:
+    ///   - onClick: what a click does (cancel, reveal in Finder); without one a click just hides the toast.
+    ///   - onUndo: shows an Undo button, and ⌘Z does the same while the toast is up.
+    func show(_ text: String, style: ToastStyle, onClick: (() -> Void)? = nil, onUndo: (() -> Void)? = nil) {
         workingText = style == .working ? text : ""
         shownPercent = -1
         action = onClick
+        undoAction = onUndo
+        if onUndo != nil {
+            UndoKey.shared.onPress = { [weak self] in self?.undoPressed() }
+            UndoKey.shared.register()
+        } else {
+            UndoKey.shared.unregister()
+        }
         hint = onClick == nil ? nil : style == .working ? .cancel : style == .done ? .reveal : nil
         render(text, style: style)
 
         hideTask?.cancel()
         guard style != .working else { return }
-        scheduleHide(after: style == .failed ? 5 : style == .info ? 4 : onClick == nil ? 2 : 4)
+        scheduleHide(after: style == .failed ? 5 : style == .info ? 4 : onUndo != nil ? 6 : onClick == nil ? 2 : 4)
     }
 
     func hide() {
         hideTask?.cancel()
         action = nil
+        undoAction = nil
+        UndoKey.shared.unregister()
         workingText = ""
         panel.orderOut(nil)
+    }
+
+    private func undoPressed() {
+        let undo = undoAction
+        hide()
+        undo?()
     }
 
     /// Stays up while the cursor is on it, so there's time to click.
@@ -77,10 +96,13 @@ final class ToastController {
     }
 
     private func render(_ text: String, style: ToastStyle) {
-        let host = NSHostingView(rootView: ToastView(text: text, style: style, hint: hint))
+        let clickView = clickView
+        let host = NSHostingView(rootView: ToastView(text: text, style: style, hint: hint, showsUndo: undoAction != nil,
+                                                     onUndoFrame: { [weak clickView] frame in clickView?.undoFrame = frame }))
         let size = host.fittingSize
         clickView.setContent(host, size: size)
         clickView.onClick = { [weak self] in self?.clicked() }
+        clickView.onUndo = undoAction == nil ? nil : { [weak self] in self?.undoPressed() }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
@@ -95,11 +117,15 @@ enum ToastHint {
 }
 
 /// Takes the clicks for the whole toast (the SwiftUI content only draws), including the first click into a panel of
-/// an app that isn't active.
+/// an app that isn't active. A click on the Undo button (its frame comes from `ToastView`) undoes instead.
 final class ToastClickView: NSView {
     var onClick: (() -> Void)?
+    var onUndo: (() -> Void)?
+    /// The Undo button in the content's coordinates (origin top left, like SwiftUI's).
+    var undoFrame: CGRect?
 
     func setContent(_ content: NSView, size: NSSize) {
+        undoFrame = nil
         subviews.forEach { $0.removeFromSuperview() }
         content.frame = NSRect(origin: .zero, size: size)
         content.autoresizingMask = [.width, .height]
@@ -115,7 +141,21 @@ final class ToastClickView: NSView {
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point) else { return }
+        let fromTop = CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y)
+        if let onUndo, let undoFrame, undoFrame.insetBy(dx: -4, dy: -6).contains(fromTop) {
+            onUndo()
+        } else {
+            onClick?()
+        }
+    }
+}
+
+private struct UndoFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = nextValue() ?? value
     }
 }
 
@@ -123,6 +163,11 @@ struct ToastView: View {
     let text: String
     let style: ToastStyle
     let hint: ToastHint?
+    var showsUndo = false
+    /// Where the Undo button ended up, for `ToastClickView`'s hit test.
+    var onUndoFrame: (@MainActor (CGRect) -> Void)?
+
+    private static let space = "toast"
 
     var body: some View {
         HStack(spacing: 10) {
@@ -153,11 +198,29 @@ struct ToastView: View {
             case nil:
                 EmptyView()
             }
+            if showsUndo {
+                HStack(spacing: 5) {
+                    Text("Undo").font(.system(size: 12, weight: .semibold))
+                    Text("⌘Z").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.12), in: Capsule())
+                .help("Move what this made to the Trash")
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: UndoFrameKey.self, value: proxy.frame(in: .named(Self.space)))
+                })
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: Capsule())
         .fixedSize()
         .padding(8)
+        .coordinateSpace(.named(Self.space))
+        .onPreferenceChange(UndoFrameKey.self) { frame in
+            guard let frame else { return }
+            MainActor.assumeIsolated { onUndoFrame?(frame) }
+        }
     }
 }

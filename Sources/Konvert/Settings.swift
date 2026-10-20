@@ -16,6 +16,8 @@ enum Prefs {
     static let gestureEnabledKey = "entryGesture"
     static let servicesEnabledKey = "entryServices"
     static let menuBarDropEnabledKey = "entryMenuBarDrop"
+    /// The history behind the Recent menu (`history.jsonl`), on by default.
+    static let historyEnabledKey = "historyEnabled"
 
     static let defaultQuality = 0.85
 
@@ -27,6 +29,7 @@ enum Prefs {
     static var gestureEnabled: Bool { UserDefaults.standard.object(forKey: gestureEnabledKey) as? Bool ?? true }
     static var servicesEnabled: Bool { UserDefaults.standard.object(forKey: servicesEnabledKey) as? Bool ?? true }
     static var menuBarDropEnabled: Bool { UserDefaults.standard.object(forKey: menuBarDropEnabledKey) as? Bool ?? true }
+    static var historyEnabled: Bool { UserDefaults.standard.object(forKey: historyEnabledKey) as? Bool ?? true }
 
     static var gestureModifier: GestureModifier {
         UserDefaults.standard.string(forKey: modifierKey).flatMap(GestureModifier.init(rawValue:)) ?? .shift
@@ -73,6 +76,9 @@ extension FormatKind {
 }
 
 struct SettingsView: View {
+    /// Turning the history off also clears it (the app passes the model's `clearHistory`).
+    var onHistoryOff: () -> Void = {}
+
     @AppStorage(Prefs.photoQualityKey) private var photoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.videoQualityKey) private var videoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.playSoundKey) private var playSound = true
@@ -82,6 +88,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.gestureEnabledKey) private var gestureEnabled = true
     @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
     @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
+    @AppStorage(Prefs.historyEnabledKey) private var historyEnabled = true
     @State private var filter = Prefs.wheelFilter
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -133,6 +140,17 @@ struct SettingsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+            }
+            Section("History") {
+                Toggle("Keep a history (menu bar → Recent)", isOn: $historyEnabled)
+                    .onChange(of: historyEnabled) { _, enabled in
+                        if !enabled { onHistoryOff() }
+                    }
+                LabeledContent("Undo", value: "Moves to the Trash")
+                Text("Undo (the toast's button, ⌘Z while it's up, or Recent) moves the files Konvert made to the Trash and never deletes them, so you can put them back from there. A file you changed or moved since is left alone. Recent keeps the last 200 runs on this Mac only, in ~/Library/Application Support/Konvert/history.jsonl. Turning the history off clears it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section("Wheel") {
                 Text("Untick a format to hide it from the wheel when you drag that kind of file.")
