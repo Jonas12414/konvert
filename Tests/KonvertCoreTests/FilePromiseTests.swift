@@ -192,25 +192,31 @@ import UniformTypeIdentifiers
         #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).isEmpty)
     }
 
-    @Test func filesThatNeverArriveTimeOut() async throws {
+    /// The real timer: the wait ends after the timeout passed in, not the 3 minutes the app waits.
+    @Test(.timeLimit(.minutes(1))) func filesThatNeverArriveTimeOut() async throws {
         let (scratch, downloads) = try folders()
         let drop = try PromisedDrop(source: FixtureSource(files: [], unwritten: 1), scratchRoot: scratch)
-        let start = Date()
-        let result = await drop.run(to: .jpg, into: downloads, engine: engine, timeout: .milliseconds(200))
+        let clock = ContinuousClock()
+        let start = clock.now
+        let result = await drop.run(to: .jpg, into: downloads, engine: engine, deadline: .after(.milliseconds(200)))
 
-        #expect(Date().timeIntervalSince(start) < 5)
+        // Only a lower bound: a busy machine may resume the timer late, but never early.
+        #expect(clock.now - start >= .milliseconds(200))
         #expect(result.outputs.isEmpty)
         #expect(result.errors == ["The dragged file didn't arrive in time"])
         #expect(!FileManager.default.fileExists(atPath: drop.folder.path))
     }
 
-    @Test func partialDeliveryConvertsWhatArrived() async throws {
+    @Test(.timeLimit(.minutes(1))) func partialDeliveryConvertsWhatArrived() async throws {
         let (scratch, downloads) = try folders()
-        let source = FixtureSource(files: [try Fixture.image(.png, name: "arrived")], unwritten: 1)
+        let (arrivals, arrived) = AsyncStream<Void>.makeStream()
+        let source = FixtureSource(files: [try Fixture.image(.png, name: "arrived")], unwritten: 1,
+                                   delivered: { arrived.finish() })
         let drop = try PromisedDrop(source: source, scratchRoot: scratch)
-        // The file arrives after 50 ms on a GCD queue; 2 s leaves room for a busy machine (the full suite saturates
-        // every core at times, and 300 ms made this fail there). The unwritten file always costs the whole timeout.
-        let result = await drop.run(to: .jpg, into: downloads, engine: engine, timeout: .seconds(2))
+        // The deadline passes once the first file was delivered, not after a fixed time: a 2 s timeout raced the
+        // delivery and lost on a busy machine. The unwritten file never arrives, so it is what the deadline cuts off.
+        let result = await drop.run(to: .jpg, into: downloads, engine: engine,
+                                    deadline: PromisedDrop.Deadline { for await _ in arrivals {} })
 
         #expect(result.outputs.map(\.lastPathComponent) == ["arrived.jpg"])
         #expect(result.errors == ["1 of 2 dragged files didn't arrive in time"])
@@ -221,7 +227,7 @@ import UniformTypeIdentifiers
         let (scratch, downloads) = try folders()
         let source = FixtureSource(files: [try Fixture.image(.png, name: "sync")], synchronous: true)
         let drop = try PromisedDrop(source: source, scratchRoot: scratch)
-        let result = await drop.run(to: .png, into: downloads, engine: engine, timeout: .seconds(5))
+        let result = await drop.run(to: .png, into: downloads, engine: engine, deadline: .after(.seconds(5)))
         #expect(result == BatchResult(outputs: [downloads.appendingPathComponent("sync.png")]))
     }
 
@@ -283,6 +289,8 @@ struct FixtureSource: FilePromiseSource {
     var unwritten = 0
     /// Deliver inside `receive`, before it returns (some sources do).
     var synchronous = false
+    /// Called once everything that will arrive was delivered (`deliver` returned for each).
+    var delivered: (@Sendable () -> Void)?
 
     var promisedCount: Int { files.count + failures + unwritten }
 
@@ -291,7 +299,7 @@ struct FixtureSource: FilePromiseSource {
     }
 
     func receive(into folder: URL, deliver: @escaping @Sendable (Result<URL, any Error>) -> Void) {
-        let files = files, failures = failures
+        let files = files, failures = failures, delivered = delivered
         let write: @Sendable () -> Void = {
             for _ in 0..<failures { deliver(.failure(Cancelled())) }
             for file in files {
@@ -301,8 +309,12 @@ struct FixtureSource: FilePromiseSource {
                     return copy
                 })
             }
+            delivered?()
         }
-        if synchronous { write() } else { DispatchQueue.global().asyncAfter(deadline: .now() + 0.05, execute: write) }
+        guard !synchronous else { return write() }
+        // A queue of its own, like the app's receivers. Not `DispatchQueue.global()`: while the parallel suite keeps
+        // every core busy, that pool had no thread for it for ~2.6 s, which every promised-drop test waited out.
+        DispatchQueue(label: "konvert-test.promise-source").asyncAfter(deadline: .now() + 0.05, execute: write)
     }
 }
 

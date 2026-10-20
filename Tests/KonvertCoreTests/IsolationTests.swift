@@ -19,15 +19,13 @@ import Testing
         return url
     }
 
-    @Test func hangingConverterIsKilledAfterTheTimeout() async throws {
-        let marker = try Fixture.directory().appendingPathComponent("still-alive")
-        // Would touch the marker after 20 s if it were left running.
-        let tool = try fakeTool("sleep 20; touch '\(marker.path)'")
-        let start = Date()
+    /// Left running, the fake converter would take 10 minutes: returning within the time limit means it was killed.
+    /// No wall-clock budget, which a busy machine can miss (`exec`: the kill leaves no orphaned sleep behind).
+    @Test(.timeLimit(.minutes(1))) func hangingConverterIsKilledAfterTheTimeout() async throws {
+        let tool = try fakeTool("exec sleep 600")
         await #expect(throws: ConversionError.self) {
             _ = try await engine.convertIsolated(try document(), to: .pdf, tool: tool, timeout: 1)
         }
-        #expect(Date().timeIntervalSince(start) < 8, "should die at ~1 s, not run to completion")
         do {
             _ = try await engine.convertIsolated(try document(), to: .pdf, tool: tool, timeout: 1)
             Issue.record("expected a timeout")
@@ -36,16 +34,15 @@ import Testing
         }
     }
 
-    @Test func toolRunKillsAHangingProcessAndThrowsTimedOut() async throws {
-        let start = Date()
+    @Test(.timeLimit(.minutes(1))) func toolRunKillsAHangingProcessAndThrowsTimedOut() async throws {
         // /bin/sleep: `Tools` doesn't search /bin, and a missing tool would throw a ConversionError too.
+        // 10 minutes unless killed, so the time limit is the bound.
         do {
-            try await Tools.run("/bin/sleep", ["30"], timeout: 1)
+            try await Tools.run("/bin/sleep", ["600"], timeout: 1)
             Issue.record("expected a timeout")
         } catch {
             #expect(error.localizedDescription == "/bin/sleep timed out after 1 s")
         }
-        #expect(Date().timeIntervalSince(start) < 8)
     }
 
     @Test func crashingConverterReportsACrash() async throws {
