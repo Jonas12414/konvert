@@ -4,14 +4,15 @@
 # `tool:<id>` rows, incl. the OCR tools ocr-copy / ocr-txt / ocr-pdf for images and PDFs), writes a report with
 # anonymised names (type + index + size only). Text results (read-qr, ocr-copy) are reported by length only, never
 # their content. A tool with nothing to gain (already small, no QR code, no text, already searchable) is a "skip",
-# not a failure.
+# not a failure. T17m outputs need nothing extra: AVIF/WebM/MKV/SDR MP4 slices and the Trim borders / Smaller PNG tools
+# are offered (and so run) whenever the installed ffmpeg has their encoders; SDR MP4 runs only for HLG/PQ samples.
 # Skips ~/Library, the private space, Arvana, Trash, dev folders.
 #   Scripts/matrix.sh [--per-type 3] [--timeout 60] [--max-mb 150] [--report <file>] [--types "png pdf ..."]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PER=3; TIMEOUT=60; MAXMB=150
 REPORT="$HOME/projects/05_automations/sprint/outputs/t17/matrix.md"
-TYPES="png jpg heic webp tiff gif bmp jp2 ico icns svg pdf docx doc rtf odt txt md html csv json py webarchive mp4 mov m4v webm mp3 m4a wav aiff flac"
+TYPES="png jpg heic webp avif tiff gif bmp jp2 ico icns svg pdf docx doc rtf odt txt md html csv json py webarchive mp4 mov m4v webm mp3 m4a wav aiff flac"
 while [[ $# -gt 0 ]]; do
   case $1 in
     --per-type) PER=$2; shift 2;; --timeout) TIMEOUT=$2; shift 2;; --max-mb) MAXMB=$2; shift 2;;

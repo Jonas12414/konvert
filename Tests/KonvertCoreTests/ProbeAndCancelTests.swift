@@ -103,19 +103,27 @@ let soundOnly = MediaStreams(hasAudio: true, hasVideo: false)
     /// The engine side, with a fake probe: the wheel's slices come instantly by type, the probe greys some out.
     @Test(.enabled(if: MediaConverter.available, "needs ffmpeg + ffprobe for the media formats"))
     func engineGreysOutWhatTheProbeRulesOut() async throws {
-        let silentEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([silent]).cache)])
+        let ffmpeg = SmallerFilesTests.MediaTests.everything
+        let silentEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([silent]).cache, capabilities: ffmpeg)])
         let movie = try file("silent.mov")
-        #expect(silentEngine.formats(for: [movie]) == [.mp4, .gif, .mp3, .m4a, .wav])
-        #expect(await silentEngine.unavailableFormats(for: [movie]).keys.sorted(by: { $0.id < $1.id }) == [.m4a, .mp3, .wav])
-        #expect(await silentEngine.availableFormats(for: [movie]) == [.mp4, .gif])
+        #expect(silentEngine.formats(for: [movie]) == [.mp4, .sdrMP4, .webm, .gif, .mp3, .m4a, .wav, .mkv])
+        #expect(await silentEngine.unavailableFormats(for: [movie]).keys.sorted(by: { $0.id < $1.id }) == [.m4a, .mp3, .sdrMP4, .wav])
+        #expect(await silentEngine.unavailableFormats(for: [movie])[.sdrMP4] == "not HDR")
+        #expect(await silentEngine.availableFormats(for: [movie]) == [.mp4, .webm, .gif, .mkv])
 
-        let voiceEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([soundOnly]).cache)])
+        let voiceEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([soundOnly]).cache, capabilities: ffmpeg)])
         let voice = try file("voice.mp4")
         #expect(await voiceEngine.availableFormats(for: [voice]) == [.mp3, .m4a, .wav])
         #expect(await voiceEngine.unavailableFormats(for: [voice])[.mov] == "no video track")
+        #expect(await voiceEngine.unavailableFormats(for: [voice])[.webm] == "no video track")
+
+        // An HDR clip keeps its SDR slice.
+        let hdrEngine = ConversionEngine(converters: [MediaConverter(
+            probes: FakeProber([MediaStreams(hasAudio: true, hasVideo: true, isHDR: true)]).cache, capabilities: ffmpeg)])
+        #expect(await hdrEngine.availableFormats(for: [try file("IMG_0001.mov")]).contains(.sdrMP4))
 
         // Unknown streams (no ffprobe answer) grey out nothing.
-        let unknownEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([nil]).cache)])
+        let unknownEngine = ConversionEngine(converters: [MediaConverter(probes: FakeProber([nil]).cache, capabilities: ffmpeg)])
         #expect(await unknownEngine.unavailableFormats(for: [movie]).isEmpty)
 
         let tools = ToolRegistry(tools: ToolRegistry.shared.tools, probes: FakeProber([soundOnly]).cache)

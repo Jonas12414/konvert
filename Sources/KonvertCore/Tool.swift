@@ -17,8 +17,8 @@ public struct ToolRequest: Sendable {
     public let options: ConversionOptions
 }
 
-/// One operation on a file: compress, resize, strip metadata, rotate (the file keeps its kind), read a QR code,
-/// recognize text (OCR: text, a searchable PDF).
+/// One operation on a file: compress, resize, strip metadata, rotate, trim borders (the file keeps its kind), smaller
+/// PNG, read a QR code, recognize text (OCR: text, a searchable PDF).
 /// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
 /// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
 public protocol Tool: Sendable {
@@ -48,11 +48,12 @@ public extension Tool {
 public final class ToolRegistry: Sendable {
     /// Wheel order.
     public static let shared = ToolRegistry(tools: [
-        CompressTool(),
+        CompressTool(), SmallerPNGTool(),
         ResizeTool(.half), ResizeTool(.maxSide(2048)), ResizeTool(.maxSide(1080)),
         ResizeTool(.videoHeight(1080)), ResizeTool(.videoHeight(720)),
         RotateTool(),
         StripMetadataTool(),
+        TrimTool(),
         ReadQRTool(),
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
     ])

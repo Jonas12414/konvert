@@ -3,12 +3,18 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Raster images via ImageIO; WebP output via cwebp (ImageIO decodes WebP but can't encode it).
+/// Raster images via ImageIO; WebP output via cwebp, AVIF via ffmpeg's SVT-AV1 (ImageIO decodes both but encodes
+/// neither).
 public struct ImageConverter: Converter {
-    public init() {}
+    private let injectedCapabilities: FFmpegCapabilities?
 
-    /// Wheel order: most used first.
-    static let wheel: [Format] = [.jpg, .png, .heic, .webp, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2]
+    /// - Parameter capabilities: what ffmpeg can encode (AVIF needs libsvtav1); nil = the installed one's.
+    public init(capabilities: FFmpegCapabilities? = nil) {
+        injectedCapabilities = capabilities
+    }
+
+    /// Wheel order: most used first. With AVIF an image's wheel has 11 slices: two rings, the first six inside.
+    static let wheel: [Format] = [.jpg, .png, .heic, .webp, .avif, .pdf, .tiff, .gif, .ico, .icns, .bmp, .jp2]
     static let readableTypes = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
     static let writableTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
     static let hasCWebP = Tools.path("cwebp") != nil
@@ -22,7 +28,15 @@ public struct ImageConverter: Converter {
 
     public func outputs(for type: UTType) -> [Format] {
         guard type.conforms(to: .image), Self.readableTypes.contains(type.identifier) else { return [] }
-        return Self.wheel.filter { $0.typeIdentifier != type.identifier && Self.canWrite($0) }
+        return Self.wheel.filter { format in
+            guard format.typeIdentifier != type.identifier else { return false }
+            return format == .avif ? canWriteAVIF : Self.canWrite(format)
+        }
+    }
+
+    /// ffmpeg with SVT-AV1. Asked only for images, after the type check above.
+    var canWriteAVIF: Bool {
+        MediaConverter.available && (injectedCapabilities ?? .shared).avif
     }
 
     public func convert(_ request: ConversionRequest) async throws -> URL {
@@ -40,6 +54,9 @@ public struct ImageConverter: Converter {
             try Imaging.writeIconFamily(source, sides: [1024, 512, 256, 128, 32, 16], as: .icns, to: request.output)
         case .webp where !Self.writableTypes.contains(Format.webp.typeIdentifier):
             try await writeWebP(source, request)
+        case .avif:
+            try await AVIF.write(source, from: request.input, quality: request.options.quality, to: request.output,
+                                 work: request.workDirectory, progress: request.options.progress)
         default:
             try Imaging.write(source, as: request.format, quality: request.options.quality, to: request.output)
         }

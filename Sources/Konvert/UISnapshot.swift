@@ -59,6 +59,9 @@ enum UISnapshot {
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map(\.name)
         let pdfTools = ToolRegistry.shared.tools(forTypes: [.pdf]).map(\.name)
+        let pngTools = ToolRegistry.shared.tools(forTypes: [.png]).map(\.name)
+        let tiffTools = ToolRegistry.shared.tools(forTypes: [.tiff]).map(\.name)
+        let video = realWheel("mov")
         let cases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?, pending: Int?)] = [
             ("1-image-10-slices-jpg-armed", images, "1 file", [:], 0, nil),
             ("2-promise-11-slices-two-rings", images.prefix(6) + ["JPEG 2000"] + images.suffix(4), "1 file", [:], 6, nil),
@@ -76,7 +79,18 @@ enum UISnapshot {
             ("9-zip-extract-armed", realWheel("zip"), "1 file", [:], 0, nil),
             ("10-csv-xlsx-armed", realWheel("csv"), "1 file", [:], 0, nil),
             ("11-folder-zip-armed", realWheel(nil), "1 file", [:], 0, nil),
-            ("12-photo-one-ring", realWheel("jpg"), "1 file", [:], nil, nil),
+            // T17m: with AVIF a photo has eleven formats, so two rings (AVIF inside).
+            ("12-photo-avif-armed", realWheel("jpg"), "1 file", [:], realWheel("jpg").firstIndex(of: "AVIF"), nil),
+            // An iPhone (HDR) clip: SDR MP4, WebM and MKV next to the rewrap; a screen recording greys out SDR MP4.
+            ("19-video-sdr-mp4-armed", video, "1 file", [:], video.firstIndex(of: "SDR MP4"), nil),
+            ("20-screen-recording-hovering-greyed-sdr", video, "1 file",
+             video.firstIndex(of: "SDR MP4").map { [$0: "not HDR"] } ?? [:], video.firstIndex(of: "SDR MP4"), nil),
+            ("21-video-webm-armed", video, "1 file", [:], video.firstIndex(of: "WebM"), nil),
+            ("22-gif-avif-armed", realWheel("gif"), "1 file", [:], realWheel("gif").firstIndex(of: "AVIF"), nil),
+            // The ⇧⌥ wheel: Trim borders for screenshots (a big one: two rings) and PDFs, Smaller PNG for TIFF/BMP.
+            ("23-tools-screenshot-trim-armed", pngTools, "Tools · 1 file", [:], pngTools.firstIndex(of: "Trim borders"), nil),
+            ("24-tools-pdf-trim-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Trim borders"), nil),
+            ("25-tools-tiff-smaller-png-armed", tiffTools, "Tools · 1 file", [:], tiffTools.firstIndex(of: "Smaller PNG"), nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
@@ -117,6 +131,10 @@ enum UISnapshot {
             // T17l: what the click wheel and the services say when they can't help.
             ("toast-cant-convert", "Konvert can't convert “notes.konvert-unknown”", .info, nil),
             ("toast-services-off", "Finder services are off in Konvert's Settings", .info, nil),
+            // T17m.
+            ("toast-png-compressed", "Screenshot 2026-10-20 at 09.41.12 (compressed).png · 334 KB", .done, .reveal),
+            ("toast-no-border", "No border to trim in Screenshot 2026-10-20 at 09.41.12.png", .info, nil),
+            ("toast-sdr-progress", "Converting to SDR MP4… 42 %", .working, .cancel),
         ]
         for toast in toasts {
             let host = NSHostingView(rootView: ToastView(text: toast.text, style: toast.style, hint: toast.hint))

@@ -1,13 +1,17 @@
 import Foundation
 
-/// Which streams a media file has. A silent video can't become MP3, an audio-only MP4 can't become GIF.
+/// Which streams a media file has. A silent video can't become MP3, an audio-only MP4 can't become GIF, an SDR video
+/// has nothing to tone-map.
 public struct MediaStreams: Sendable, Equatable {
     public var hasAudio: Bool
     public var hasVideo: Bool
+    /// HLG or PQ video (iPhone HDR): only these can become "SDR MP4".
+    public var isHDR: Bool
 
-    public init(hasAudio: Bool, hasVideo: Bool) {
+    public init(hasAudio: Bool, hasVideo: Bool, isHDR: Bool = false) {
         self.hasAudio = hasAudio
         self.hasVideo = hasVideo
+        self.isHDR = isHDR
     }
 }
 
@@ -75,6 +79,6 @@ public actor MediaProbeCache {
     /// The real prober: ffprobe's stream list (cover art in audio files doesn't count as video).
     public static func ffprobe(_ url: URL) async -> MediaStreams? {
         guard let probe = try? await Probe.inspect(url, timeout: probeTimeout) else { return nil }
-        return MediaStreams(hasAudio: probe.audioCodec != nil, hasVideo: probe.videoCodec != nil)
+        return MediaStreams(hasAudio: probe.audioCodec != nil, hasVideo: probe.videoCodec != nil, isHDR: probe.isHDR)
     }
 }

@@ -3,8 +3,9 @@ import Foundation
 import ImageIO
 import PDFKit
 
-/// Smaller copy in the same format. JPG/HEIC/WebP re-encode at quality 0.7; PNG and TIFF stay lossless
-/// (a lossy PNG is what the ⇧ wheel's JPG/WebP slices are for); PDFs reuse "Smaller"; video halves its bit rate.
+/// Smaller copy in the same format. JPG/HEIC/WebP re-encode at quality 0.7; PNG gets a 256-colour palette
+/// (`LossyPNG`, pngquant-style, only while SSIM stays ≥ 0.95, else lossless); TIFF stays lossless (LZW); PDFs reuse
+/// "Smaller"; video halves its bit rate.
 public struct CompressTool: Tool {
     public let id = "compress"
     public let name = "Compress"
@@ -52,6 +53,12 @@ public struct CompressTool: Tool {
             try ImageOps.recompress(source, as: .tiff, properties: lzw, allFrames: true, to: request.output)
         case .png:
             var image = try Imaging.uprightImage(source, at: index)
+            // Screenshots: a palette keeps them looking the same at a third of the size or less.
+            if let lossy = try LossyPNG.make(image, dpi: LossyPNG.dpi(Imaging.properties(source, index))),
+               lossy.data.count < Int(Double(ImageOps.fileSize(request.input)) * 0.95) {
+                try lossy.data.write(to: request.output)
+                return
+            }
             // An alpha channel where every pixel is opaque costs a quarter of the raw data for nothing.
             if image.hasAlpha, image.bitsPerComponent == 8, ImageOps.isOpaque(image) {
                 image = try Imaging.flattened(image)
@@ -65,6 +72,6 @@ public struct CompressTool: Tool {
         }
         let lossless = format == .png || format == .tiff
         try ImageOps.requireSmaller(request.output, than: request.input,
-                                    hint: lossless ? " without losing quality. ⇧-drag it to JPG or WebP for a smaller copy" : "")
+                                    hint: lossless ? " without visible loss. ⇧-drag it to JPG or WebP for a smaller copy" : "")
     }
 }

@@ -245,9 +245,9 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         #expect(wheel([csv]) == [.xlsx, .json, .pdf, .zip, .sevenZip, .tarGz])
         #expect(wheel([.folder]) == [.zip, .sevenZip, .tarGz, .tarXz])
         #expect(wheel([zip]) == [.extract, .sevenZip, .tarGz, .tarXz])
-        // A photo's ten formats fill the ring: no archive slices.
+        // A photo's ten formats fill the ring (eleven with AVIF: two rings): no archive slices.
         let photo = wheel([.jpeg])
-        #expect(photo.count <= WheelLayout.maxSingleRing)
+        #expect(photo.count == (FFmpegCapabilities.shared.avif && MediaConverter.available ? 11 : 10))
         #expect(photo.allSatisfy { !$0.isPack })
         // Nine formats leave room for one.
         let nine: [Format] = [.jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico]
@@ -276,7 +276,11 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         #expect(engine.catalog(for: .data) == [.pdf, .csv, .xlsx, .json, .zip, .sevenZip, .tarGz])
         #expect(documents.contains(.srt) && documents.contains(.vtt))
         if MediaConverter.available {
-            #expect(engine.catalog(for: .video) == [.gif, .mp4, .mov, .mp3, .m4a, .wav, .zip, .sevenZip, .tarGz])
+            let ffmpeg = FFmpegCapabilities.shared
+            let video: [Format] = [.gif, .mp4] + (ffmpeg.sdrMP4 ? [.sdrMP4] : []) + [.mov] + (ffmpeg.webm ? [.webm] : [])
+                + (ffmpeg.h264 ? [.mkv] : []) + [.mp3, .m4a, .wav, .zip, .sevenZip, .tarGz]
+            #expect(engine.catalog(for: .video) == video)
+            #expect(images.contains(.avif) == ffmpeg.avif)
             #expect(engine.catalog(for: .audio) == [.mp3, .m4a, .wav, .aiff, .flac, .zip, .sevenZip, .tarGz])
         }
     }
