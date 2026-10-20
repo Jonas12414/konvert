@@ -5,6 +5,9 @@ Hold ⇧⌥ instead → tools wheel (compress, smaller PNG, resize, rotate, stri
 text / text / searchable PDF).
 Ways in without the gesture (T17l): Finder right-click → Services ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy
 Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click mode (click, arrows + Return, 1–9/0, Esc).
+Every run is logged (T17n, `~/Library/Application Support/Konvert/history.jsonl`, last 200): the done toast offers Undo (also
+⌘Z while it's up), which moves the run's outputs to the Trash, and the menu bar's Recent submenu lists the last 10 runs
+with Reveal in Finder, Undo and (failed runs) Retry.
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -23,6 +26,9 @@ $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli convert x.rar -
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
+#   T17n: toast-*-undo.png, menu-recent-*.png (drawn: AppKit menus can't be captured off screen), recent-menu.txt,
+#   toast-clicks.txt (synthetic clicks on the toast's Undo button and text, the ⌘Z key code of the current layout)
+KONVERT_HISTORY_FILE=<file> build/Konvert.app/Contents/MacOS/Konvert             # dev run with its own history file
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
 KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked  # T17m: 3 screenshots, gradient, margins PNG/PDF, landscape JPG
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
@@ -101,6 +107,18 @@ ships without module files here.
   it for file URLs and becomes its delegate, forwarding everything else to any previous delegate; ⌥ at the drop = tools),
   `WheelController.showForPicking` (click mode: `WheelPanel` can become key without activating Konvert, `.activeAlways`
   tracking area, outside clicks via global + local mouse monitors). See docs/PLAN.md "Ways in (T17l)".
+- T17n history: `BatchResult.items` (`BatchItem`: inputs → outputs + status per input; "1 PDF"/packing = one item) is
+  filled by `convertAll`, `runAll` and `PromisedDrop`. `History/`: `HistoryEntry` (one per item: id, time, batch, action,
+  inputs, outputs with `FileIdentity` = size + device/inode + mtime, result ok/failed/cancelled, message, place, promised,
+  undone) and `HistoryRun` (a batch: the Recent line "IMG_2041.HEIC → JPG · 2 min ago", status, canUndo/canRetry),
+  `HistoryLog` (actor; append-only JSONL with "run" and "undone" lines, rotated past 2× 200 lines or 2 MB to the newest
+  200, unreadable lines skipped, 0600), `Undo` (`TrashCan` protocol, `HistoryUndo.undo`: only outputs whose identity
+  still matches, everything else skipped and named; `UndoReport.toast`; `PreImageStore` for in-place tools, which don't
+  exist yet). App: `History.swift` (`WorkspaceTrash` = `NSWorkspace.recycle`, `RecentMenu`), `AppModel.finish` records
+  each run off the main thread and hands the toast an Undo for that batch, `EscapeKey.swift` (`HotKeys`: one Carbon
+  handler for Esc and `UndoKey` = ⌘Z by the layout's "z", registered only while an Undo toast is up), `Toast` (Undo
+  button: `ToastView` reports its frame, `ToastClickView` routes the click), Settings → History. See docs/PLAN.md
+  "History and Undo (T17n)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -114,6 +132,10 @@ ships without module files here.
   list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
 - Never overwrite user files. Output goes next to the original unless a directory is passed.
+- Undo never deletes: it moves files to the Trash through `TrashCan` and only touches what still matches its
+  `FileIdentity`. The real Trash (`WorkspaceTrash`) lives in the app; tests use `FolderTrash`, a folder of their own.
+  Only the app writes the history file; `konvert-cli`, its isolated children and the tests never do (tests pass a temp
+  path to `HistoryLog`).
 - Never name or style it like Tangerine.
 - A new or renamed Finder service changes `KonvertService`, `ServiceProvider` and the `NSServices` block in
   `Scripts/package_app.sh` together (`FinderServiceTests` and the snapshot's `services.txt` check them).

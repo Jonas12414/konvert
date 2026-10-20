@@ -31,6 +31,17 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 **Settings → Ways in** has a switch for each way in (all on by default). Switching the services off makes Konvert
 ignore them; Finder keeps listing them until they're unticked in System Settings as above.
 
+### Undo and Recent
+
+- **Undo:** the toast after a conversion has an **Undo** button; **⌘Z** does the same while the toast is up. Undo moves
+  what that run made to the **Trash** (never deletes it; put it back from the Trash if you change your mind). A drop of
+  40 photos is undone as a whole. A file you changed, renamed or moved since is left alone, and the toast names it.
+- **Recent** (the menu-bar icon → Recent) lists the last 10 runs, like "IMG_2041.HEIC → JPG · 2 min ago". Each has
+  **Reveal in Finder** and **Undo**; a failed run shows its error and **Retry** (the same format or tool on the files
+  that failed). **Clear history** empties the list.
+- The history (the last 200 runs) stays on this Mac in `~/Library/Application Support/Konvert/history.jsonl`; nothing is
+  uploaded. **Settings → History** turns it off, which also clears it; the toast's Undo keeps working.
+
 ### When the services don't show up
 macOS reads the services from the app when it launches (Konvert calls `NSUpdateDynamicServices()`), from
 /Applications and from a build started with `Scripts/run.sh` alike. If they're missing, run

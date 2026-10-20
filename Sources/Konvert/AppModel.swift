@@ -3,15 +3,6 @@ import KonvertCore
 import Observation
 import UniformTypeIdentifiers
 
-struct RecentConversion: Identifiable {
-    let id = UUID()
-    let output: URL
-    /// Set when the output didn't go next to its original (promised files go to Downloads).
-    var place: String?
-
-    var title: String { place.map { "\(output.lastPathComponent) — \($0)" } ?? output.lastPathComponent }
-}
-
 /// Wires the ways in (the ⇧-drag gesture, Finder services, drops on the menu-bar icon) to the wheel and runs
 /// conversions.
 @MainActor
@@ -20,7 +11,10 @@ final class AppModel {
     var isEnabled = true {
         didSet { monitor.isEnabled = isEnabled }
     }
-    private(set) var recent: [RecentConversion] = []
+    /// The history's runs, newest first, for the Recent menu (empty while the history is off).
+    private(set) var runs: [HistoryRun] = []
+    /// "2 min ago" in the Recent menu counts from this; it ticks every 30 s while there are runs.
+    private(set) var clock = Date()
     /// Drops still converting (each may hold several files). Esc, the toast and the menu cancel them.
     private(set) var runningJobs = 0
 
@@ -30,8 +24,16 @@ final class AppModel {
     @ObservationIgnored private let wheel = WheelController()
     @ObservationIgnored private let toast = ToastController()
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private let history = HistoryLog(file: AppModel.historyFile)
+    /// Entries undone in this session: the toast's own copies of them don't know.
+    @ObservationIgnored private var undoneIDs: Set<UUID> = []
 
     private static let maxParallel = 4
+
+    /// `~/Library/Application Support/Konvert/history.jsonl`; `KONVERT_HISTORY_FILE` points a dev run elsewhere.
+    static var historyFile: URL {
+        ProcessInfo.processInfo.environment["KONVERT_HISTORY_FILE"].map { URL(fileURLWithPath: $0) } ?? HistoryLog.defaultFile
+    }
 
     func start() {
         monitor.onFileDrag = { [weak self] urls, mode, point in
@@ -54,6 +56,16 @@ final class AppModel {
             self.cancelAll()
         }
         monitor.start()
+        // Originals kept for in-place tools live until the next start (none of today's tools works in place).
+        PreImageStore.shared.clear()
+        loadHistory()
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                if !self.runs.isEmpty { self.clock = Date() }
+            }
+        }
     }
 
     // MARK: wheels
@@ -231,7 +243,7 @@ final class AppModel {
                                         maxParallel: Self.maxParallel) { [weak self] received in
                 await self?.showWorking(Self.workingLabel(received, format))
             }
-            self?.finish(result, label: format.name, place: "Downloads")
+            self?.finish(result, action: .format(format), place: "Downloads", promised: true)
         }
     }
 
@@ -245,7 +257,7 @@ final class AppModel {
                                         maxParallel: Self.maxParallel) { [weak self] received in
                 await self?.showWorking(Self.workingLabel(received, tool))
             }
-            self?.finish(result, label: tool.name, toolID: tool.id, place: "Downloads")
+            self?.finish(result, action: .tool(tool), toolID: tool.id, place: "Downloads", promised: true)
         }
     }
 
@@ -274,7 +286,7 @@ final class AppModel {
                                         reportingProgress: pending.count == 1 || format == .combinedPDF || packing)
         startJob { [weak self] in
             let result = await engine.convertAll(pending, to: format, options: options, maxParallel: Self.maxParallel)
-            self?.finish(result, label: format.name)
+            self?.finish(result, action: .format(format))
         }
     }
 
@@ -285,7 +297,7 @@ final class AppModel {
         let registry = registry
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
-            self?.finish(result, label: tool.name, toolID: tool.id)
+            self?.finish(result, action: .tool(tool), toolID: tool.id)
         }
     }
 
@@ -311,17 +323,20 @@ final class AppModel {
     // MARK: results
 
     /// - Parameters:
-    ///   - label: the format or tool, for "3 files → JPG".
+    ///   - action: the format or tool ("3 files → JPG"), as the history logs it.
     ///   - toolID: the tool, when its text results go to the clipboard (Read QR, Copy text).
     ///   - place: where the outputs went when it isn't next to the originals ("Downloads").
-    private func finish(_ result: BatchResult, label: String, toolID: String = "", place: String? = nil) {
-        let (outputs, errors) = (result.outputs, result.errors)
+    ///   - promised: the inputs were temporary copies of files promised by Photos, Mail or Safari.
+    private func finish(_ result: BatchResult, action: HistoryEntry.Action, toolID: String = "", place: String? = nil,
+                        promised: Bool = false) {
+        let (outputs, errors, label) = (result.outputs, result.errors, action.name)
         for error in errors { Log.convert.error("\(error, privacy: .public)") }
         for skip in result.skipped { Log.convert.notice("skipped: \(skip, privacy: .public)") }
         if result.cancelled > 0 { Log.convert.notice("cancelled: \(result.cancelled) file(s), \(outputs.count) done") }
-        recent.insert(contentsOf: outputs.map { RecentConversion(output: $0, place: place) }, at: 0)
-        recent = Array(recent.prefix(20))
+        let recorded = record(result, action: action, place: place, promised: promised)
         let reveal: (() -> Void)? = outputs.isEmpty ? nil : { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
+        // Undo moves this run's outputs (a whole batch) to the Trash.
+        let undo: (() -> Void)? = outputs.isEmpty ? nil : { [weak self] in self?.undo(recorded) }
 
         // Read QR, Copy text: the text goes to the clipboard.
         if !result.texts.isEmpty {
@@ -330,12 +345,13 @@ final class AppModel {
         }
         let succeeded = outputs.count + result.texts.count
         if result.cancelled > 0 {
-            toast.show(succeeded == 0 ? "Cancelled" : "Cancelled · \(succeeded) done", style: .info, onClick: reveal)
+            toast.show(succeeded == 0 ? "Cancelled" : "Cancelled · \(succeeded) done", style: .info, onClick: reveal,
+                       onUndo: undo)
             return
         }
         if let error = errors.first {
             let prefix = succeeded == 0 ? "" : "\(succeeded) done, \(errors.count) failed: "
-            toast.show(prefix + error, style: .failed, onClick: reveal)
+            toast.show(prefix + error, style: .failed, onClick: reveal, onUndo: undo)
             NSSound.beep()
             return
         }
@@ -353,8 +369,121 @@ final class AppModel {
         if let place { done += outputs.count == 1 ? " → \(place)" : " in \(place)" }
         done += " · " + FileSize.formatted(FileSize.total(of: outputs))
         if !result.skipped.isEmpty { done += " (\(result.skipped.count) skipped: nothing to gain)" }
-        toast.show(done, style: .done, onClick: reveal)
+        toast.show(done, style: .done, onClick: reveal, onUndo: undo)
         if Prefs.playSound { NSSound(named: "Pop")?.play() }
         if Prefs.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
+    }
+
+    // MARK: history, undo, retry
+
+    private func loadHistory() {
+        guard Prefs.historyEnabled else { return }
+        let history = history
+        Task { [weak self] in self?.updateRuns(await history.load()) }
+    }
+
+    private func updateRuns(_ entries: [HistoryEntry]) {
+        runs = HistoryRun.runs(entries)
+        clock = Date()
+    }
+
+    /// Reads the outputs' identities off the main thread (folders are walked) and logs the run, unless the history
+    /// is off. The entries also serve the toast's Undo, history or not.
+    private func record(_ result: BatchResult, action: HistoryEntry.Action, place: String?,
+                        promised: Bool) -> Task<[HistoryEntry], Never> {
+        let recorded = Task.detached(priority: .utility) {
+            HistoryEntry.make(result, action: action, place: place, promised: promised)
+        }
+        let history = history
+        Task { [weak self] in
+            let entries = await recorded.value
+            guard Prefs.historyEnabled, !entries.isEmpty else { return }
+            do {
+                let all = try await history.append(entries)
+                self?.updateRuns(all)
+            } catch {
+                Log.convert.error("history: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return recorded
+    }
+
+    func perform(_ action: RecentMenu.Action, on run: HistoryRun) {
+        switch action {
+        case .reveal: reveal(run)
+        case .undo: Task { await undo(run.entries) }
+        case .retry: retry(run)
+        }
+    }
+
+    private func undo(_ recorded: Task<[HistoryEntry], Never>) {
+        Task { [weak self] in
+            let entries = await recorded.value
+            await self?.undo(entries)
+        }
+    }
+
+    /// Moves the run's outputs to the Trash (originals of in-place tools are put back); files changed or moved since
+    /// are left alone and named in the toast.
+    private func undo(_ entries: [HistoryEntry]) async {
+        let undoneIDs = undoneIDs
+        let entries = entries.map { entry in
+            var entry = entry
+            if undoneIDs.contains(entry.id) { entry.undone = entry.undone ?? Date() }
+            return entry
+        }
+        let report = await HistoryUndo.undo(entries, trash: WorkspaceTrash())
+        self.undoneIDs.formUnion(report.undone)
+        Log.convert.notice("undo: \(report.trashed.count) to the Trash, \(report.restored.count) restored, \(report.skipped.count) left alone")
+        for skip in report.skipped { Log.convert.notice("undo left \(skip.name, privacy: .public) alone: \(skip.reason, privacy: .public)") }
+        for failure in report.failed { Log.convert.error("undo: \(failure, privacy: .public)") }
+        toast.show(report.toast, style: !report.failed.isEmpty ? .failed : report.isClean ? .done : .info)
+        guard !report.undone.isEmpty, Prefs.historyEnabled else { return }
+        do {
+            updateRuns(try await history.markUndone(report.undone))
+        } catch {
+            Log.convert.error("history: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func reveal(_ run: HistoryRun) {
+        let candidates = run.revealCandidates
+        let existing = candidates.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !existing.isEmpty else {
+            toast.show(candidates.count == 1 ? "\(candidates[0].lastPathComponent) was moved or deleted since"
+                       : "These files were moved or deleted since", style: .info)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting(existing)
+    }
+
+    /// Runs the same format or tool again on the inputs that failed or were cancelled.
+    private func retry(_ item: HistoryRun) {
+        let candidates = item.retryCandidates
+        let inputs = candidates.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !inputs.isEmpty else {
+            toast.show(candidates.count == 1 ? "\(candidates[0].lastPathComponent) was moved or deleted since"
+                       : "These files were moved or deleted since", style: .info)
+            return
+        }
+        switch item.action.kind {
+        case .format:
+            guard let format = Format.with(id: item.action.id) else { return }
+            convert(inputs, to: format)
+        case .tool:
+            guard let tool = registry.tool(id: item.action.id) else { return }
+            run(tool, on: inputs)
+        }
+    }
+
+    /// "Clear history" in Recent, and turning the history off in Settings.
+    func clearHistory() {
+        runs = []
+        let history = history
+        Task {
+            do { try await history.clear() } catch {
+                Log.convert.error("history: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 }
