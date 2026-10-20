@@ -18,7 +18,7 @@ public struct ToolRequest: Sendable {
 }
 
 /// One operation on a file: compress, resize, strip metadata, rotate, trim borders (the file keeps its kind), smaller
-/// PNG, read a QR code, recognize text (OCR: text, a searchable PDF).
+/// PNG, read a QR code, recognize text (OCR: text, a searchable PDF), trim a clip (Trim…, with a window), change its speed.
 /// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
 /// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
 public protocol Tool: Sendable {
@@ -34,6 +34,9 @@ public protocol Tool: Sendable {
     /// Whether this tool is offered for this file. Must be fast (wheel latency): type and header checks only.
     /// Defaults to `applies(to: ToolInput.of(url))`.
     func applies(to url: URL) -> Bool
+    /// Opens a window before it runs (Trim…: in/out points): the app asks first, then runs it with what was chosen in
+    /// `ConversionOptions`. Offered for one file at a time and never for promised files or folder rules. Default false.
+    var isInteractive: Bool { get }
     /// Writes the result into `request.workDirectory` and returns it, or returns text.
     /// Throws `ConversionError.nothingToGain` when the result would be pointless (no smaller, already that size).
     func run(_ request: ToolRequest) async throws -> ToolOutcome
@@ -43,6 +46,8 @@ public extension Tool {
     func applies(to url: URL) -> Bool {
         ToolInput.of(url).map(applies(to:)) ?? false
     }
+
+    var isInteractive: Bool { false }
 }
 
 public final class ToolRegistry: Sendable {
@@ -54,6 +59,7 @@ public final class ToolRegistry: Sendable {
         RotateTool(),
         StripMetadataTool(),
         TrimTool(),
+        MediaTrimTool(), SpeedTool(0.5), SpeedTool(1.5), SpeedTool(2),
         ReadQRTool(),
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
     ])
@@ -70,10 +76,10 @@ public final class ToolRegistry: Sendable {
         tools.first { $0.id == id.lowercased() }
     }
 
-    /// Tools that apply to every file in the selection, in wheel order.
+    /// Tools that apply to every file in the selection, in wheel order. A tool with a window (Trim…) only for one file.
     public func tools(for urls: [URL]) -> [any Tool] {
         guard !urls.isEmpty else { return [] }
-        return tools.filter { tool in urls.allSatisfy(tool.applies(to:)) }
+        return tools.filter { tool in (!tool.isInteractive || urls.count == 1) && urls.allSatisfy(tool.applies(to:)) }
     }
 
     /// Tools from `tools(for: urls)` that some file can't take, by id, with the reason for the greyed-out slice.
@@ -88,11 +94,12 @@ public final class ToolRegistry: Sendable {
         return result
     }
 
-    /// Tools for promised files (Photos, Mail, Safari), known only by type until they're dropped.
+    /// Tools for promised files (Photos, Mail, Safari), known only by type until they're dropped. No tools with a
+    /// window: the file only arrives during the drop.
     public func tools(forTypes types: [UTType]) -> [any Tool] {
         let inputs = types.map(ToolInput.of(type:))
         guard !inputs.isEmpty, !inputs.contains(nil) else { return [] }
-        return tools.filter { tool in inputs.allSatisfy { tool.applies(to: $0!) } }
+        return tools.filter { tool in !tool.isInteractive && inputs.allSatisfy { tool.applies(to: $0!) } }
     }
 
     /// Runs `tool` on `input` and places a file result next to it (or in `directory`) as
