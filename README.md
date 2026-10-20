@@ -7,7 +7,7 @@ Fully offline. Build, test and architecture: `CLAUDE.md`; plan and decisions: `d
 
 **First launch** opens a short welcome: the gesture as a live demo, the other ways in, and what you can make your own
 (wheel settings, folder rules, Undo and Recent). Each page has a "Try it" hint; Next, Skip and Done close or move on. It
-opens once per version family (all of 0.2.x once, then again for 0.3); menu bar → **Show Welcome Again…** (or Settings →
+opens once on a new install (an update shows What's new instead, see below); menu bar → **Show Welcome Again…** (or Settings →
 General → Help) opens it any time. Menu bar → **How to use Konvert…** is the cheat sheet: every format and tool per kind
 of file, the ways in, and the keys of the click wheel, Trim… and Rename…. It's built from Konvert's own lists, so a new
 format or tool shows up there by itself.
@@ -16,6 +16,12 @@ format or tool shows up there by itself.
 type, so Konvert needs no Accessibility or Input Monitoring access. The welcome and Settings → General → Permissions say
 so. If a later version ever needs one, both explain which and offer a button that opens that page of System Settings;
 Konvert never asks macOS for it by itself.
+
+**After an update** a small **What's new** window opens once with that version's notes (from `CHANGELOG.md`), instead of
+the welcome; it has a link to the tour when the update starts a new version family. Menu bar → **About Konvert** (or
+Settings → General → Help) shows the version and build, **Copy Version Info** for bug reports, the notes again, and the
+third-party licences: FFmpeg (LGPL, with where to get its source) and the other bundled programs, each with its full
+licence text.
 
 There are three ways in. All three open the same wheel and convert through the same engine, with the same toast;
 the output goes next to the originals (files promised by Photos, Mail or Safari go to ~/Downloads).

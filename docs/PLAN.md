@@ -44,7 +44,7 @@ Rules:
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
 | 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). ✅ T17s: Rename… window for any selection (template / find & replace / case, live preview, conflict-safe, one Undo), `konvert-cli rename`, rename folder rules. ✅ T17v: Scans → searchable PDF (photos and scanned PDFs → one cleaned-up, searchable PDF without blanks, one Undo; Vision + CoreImage only). Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, T17s 2026-10-20, T17v 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
-| 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle, ✅ onboarding (T17u: first-run welcome, permission check, "How to use Konvert…" cheat sheet from the catalogs). Open: name, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
+| 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle, ✅ onboarding (T17u: first-run welcome, permission check, "How to use Konvert…" cheat sheet from the catalogs). ✅ T17w release kit (unsigned): version from git tags (`VERSION` fallback), About window with licences and the LGPL source offer, `CHANGELOG.md` + What's new once after an update, `Scripts/make_dmg.sh` (prints the signing steps). Open: name, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
 | 6d | Wheel settings | ✅ T17t: Settings → Wheel per kind (PDFs separate) for the formats and the tools wheel: drag to reorder, hide, ★ pin to the inner ring, reset, "Use my most-used" from the history; live preview; versioned store with the old hidden formats taken over | the photo tools wheel is one ring again | 🟡 built 2026-10-20, untested by hand |
 | 6c | Folder rules | ✅ T17o: opt-in rules (no defaults) watch chosen folders via FSEvents and run any wheel format or tool on new files (filter by kind/extension/name, output next to the original or a subfolder, keep or trash the original), settle wait, loop guard, batched toast with Undo, history, run on existing files, Pause all, power pause | Jonas's HEIC downloads turn into JPGs by themselves | 🟡 built 2026-10-20, untested by hand |
@@ -713,6 +713,37 @@ The paperwork case: four phone photos of a letter → one clean, searchable PDF,
   or a white sheet, upside-down detection both ways, the order rule with injected times and with real EXIF, offers.
 - **Open:** sideways (90°) detection, per-page auto-crop of flatbed scans with a dark lid border, a "keep colour /
   greyscale" choice (grey would halve the size), deskewing small angles on flatbed scans, PDF/A.
+
+## Release kit (T17w)
+- **Why:** signing and notarization wait for Jonas's Apple Developer enrolment (release plan, sprint `outputs/t17/release-plan.md`).
+  Everything up to that step is built, so a release is: bump → changelog → tag → package (with `APP_IDENTITY`) → DMG →
+  the printed `codesign` / `notarytool` / `stapler` commands.
+- **Versioning:** `CFBundleShortVersionString` from the newest `v<x.y.z>` tag reachable from HEAD (`git describe --tags
+  --long --dirty --match 'v[0-9]*'`; `v1.0.0-beta.1` → 1.0.0, the suffix stays in the describe line), else the `VERSION`
+  file (replaces `version.env`). `CFBundleVersion` = `git rev-list --count HEAD`: it only grows, which Sparkle's
+  comparison and Launch Services want, and Apple's rule of at most three integers holds (a "0.3.0.5" build would not).
+  `IS_RELEASE` (exactly a tag, clean tree) only prints a note today. The parsing is Swift (`ReleaseVersion`, tested) and
+  `package_app.sh` calls it through `konvert-cli version --env`, so script and app can't disagree.
+- **Changelog:** `Scripts/changelog.sh` reads git only (no `gh`, no network): first-parent commits since the last tag,
+  squash subjects ending in "(#N)" and "Merge pull request #N" bodies; `--include-commits` adds direct commits (the
+  first 0.2.0 section was made that way, minus two internal entries). The section is a draft: edit the wording before
+  the tag. Users see it with the sprint code and PR number stripped (`Changelog.userFacing`).
+- **What's new vs the welcome:** a first install gets the welcome. An update to a newer version with a changelog section
+  opens What's new once; if the update also starts a new welcome family (every 0.x minor bump), What's new offers "Take
+  the Tour Again…" instead of stacking two windows, and the family is marked seen. Installs from before T17w recorded
+  only `welcomeSeenFamily`, which counts as "updated". Downgrades, the same version and the debug binary show nothing.
+- **Licences:** `LICENSES/*.txt` is the single list (About window, `konvert-cli licenses`, the bundle). Today: FFmpeg
+  (LGPL-2.1-or-later, `ffmpeg`, `ffprobe`; notice, "separate programs, replaceable", source offer), LAME (LGPL-2.0, inside
+  ffmpeg), libwebp (BSD-3, `cwebp`); texts copied from Homebrew's packages. When the LGPL build gains libvpx/libopus/
+  SVT-AV1 (WebM/AVIF), add their notices or `package_app.sh` refuses (`--check`: every bundled tool needs `Applies-To`).
+  The source offer URL is a placeholder (`example.invalid`) until the domain exists; `make_dmg.sh` warns about it.
+- **DMG:** `make_dmg.sh` stages the app with `ditto`, an `Applications` symlink and a background drawn per run (so a
+  rename changes its text), 1x + 2x in one TIFF. Layout mode creates a read-write image, attaches it visibly and lets
+  Finder (AppleScript) set icon view, 128 pt icons, the background and the two positions, then converts to UDZO. That
+  needs Automation permission for Finder once, so it's for Jonas at the terminal; `--no-layout` builds the same content
+  without Finder (what the worker verified). No `rm`: scratch stays in a `mktemp -d` folder.
+- **Untested by hand:** the Finder layout pass, What's new at a real update (needs two packaged versions), the About
+  window in the running app (the snapshots render the views off screen).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

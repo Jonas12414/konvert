@@ -489,14 +489,11 @@ final class HelpWindows: NSObject, NSWindowDelegate {
 
     private var welcome: NSWindow?
     private var cheatSheet: NSWindow?
+    /// T17w (About.swift).
+    var about: NSWindow?
+    var whatsNew: NSWindow?
 
     static var appVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
-
-    /// At launch: once per version family (`WelcomeGate`).
-    func showWelcomeIfFirstRun() {
-        guard WelcomeGate.shouldShow(in: .standard, version: Self.appVersion) else { return }
-        showWelcome()
-    }
 
     func showWelcome() {
         // Seen as soon as it opens: a Quit halfway through doesn't bring it back at the next launch.
@@ -514,7 +511,7 @@ final class HelpWindows: NSObject, NSWindowDelegate {
                              resizable: true)
     }
 
-    private func present(_ view: some View, title: String, replacing old: NSWindow?, resizable: Bool = false) -> NSWindow {
+    func present(_ view: some View, title: String, replacing old: NSWindow?, resizable: Bool = false) -> NSWindow {
         old?.delegate = nil
         old?.close()
         let host = NSHostingView(rootView: view)
@@ -537,6 +534,8 @@ final class HelpWindows: NSObject, NSWindowDelegate {
         window.delegate = nil
         if window === welcome { welcome = nil }
         if window === cheatSheet { cheatSheet = nil }
+        if window === about { about = nil }
+        if window === whatsNew { whatsNew = nil }
         // Stops the demo's animation task and frees the wheel images.
         DispatchQueue.main.async { window.contentView = nil }
         // A menu-bar app: with no other window of its own up, hand the keys back to the app in front before.

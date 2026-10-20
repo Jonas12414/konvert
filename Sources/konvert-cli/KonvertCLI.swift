@@ -43,6 +43,12 @@ import PDFKit
 ///                                               and invalid names marked), then the renames unless --dry-run. Refuses
 ///                                               while anything conflicts; never overwrites. No history (only the app
 ///                                               writes it).
+///   konvert-cli version [--describe '<git describe --long>'] [--count <n>] [--fallback VERSION] [--env]
+///                                               T17w: the version a package gets (tag, else the VERSION file; build =
+///                                               commit count); --env prints MARKETING_VERSION=… lines for the scripts
+///   konvert-cli licenses [<LICENSES dir>] [--check <tools dir>] [--source-offer <url>]
+///                                               T17w: the third-party notices as text; --check fails (exit 1) when a
+///                                               bundled tool has no notice
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -64,6 +70,8 @@ struct KonvertCLI {
             case "watch": try await watch(args)
             case "trim": try await trim(args)
             case "rename": try await rename(args)
+            case "version": try version(args)
+            case "licenses": try licenses(args)
             default: usage()
             }
         } catch {
@@ -577,6 +585,47 @@ struct KonvertCLI {
         init(_ message: String) { errorDescription = message }
     }
 
+    /// T17w: `Scripts/package_app.sh` passes what git says; the parsing lives in `ReleaseVersion` (tested).
+    static func version(_ args: [String]) throws {
+        var rest = args
+        let describe = take("--describe", from: &rest).flatMap { $0.isEmpty ? nil : $0 }
+        let count = take("--count", from: &rest).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let fallback = try take("--fallback", from: &rest).map { try String(contentsOfFile: $0, encoding: .utf8) }
+        let env = takeFlag("--env", from: &rest)
+        guard rest.isEmpty else { throw CLIError("unexpected arguments: \(rest.joined(separator: " "))") }
+        let version = ReleaseVersion.resolve(describe: describe, commitCount: count, fallbackFile: fallback)
+        if env {
+            print(version.shellAssignments)
+        } else {
+            print("\(version.marketing) (\(version.build)) · \(version.describe)\(version.isRelease ? "" : " · not a release build")")
+        }
+    }
+
+    /// T17w: the notices of a LICENSES folder (default: the packaged app's, else ./LICENSES); `--check <dir>` lists the
+    /// executables in a tools folder that no notice covers and fails when there are any.
+    static func licenses(_ args: [String]) throws {
+        var rest = args
+        let check = take("--check", from: &rest)
+        let sourceOffer = take("--source-offer", from: &rest)
+        let folder = rest.first.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let notices = folder.map { LicenseNotices.load(from: $0, sourceOfferURL: sourceOffer) }
+            ?? (LicenseNotices.bundled().isEmpty
+                ? LicenseNotices.load(from: URL(fileURLWithPath: "LICENSES", isDirectory: true), sourceOfferURL: sourceOffer)
+                : LicenseNotices.bundled())
+        guard !notices.isEmpty else { throw CLIError("no licence notices found") }
+        if let check {
+            let tools = ((try? FileManager.default.contentsOfDirectory(atPath: check)) ?? [])
+                .filter { !$0.hasPrefix(".") && FileManager.default.isExecutableFile(atPath: check + "/" + $0) }
+            let missing = LicenseNotices.uncovered(tools: tools, by: notices)
+            guard missing.isEmpty else {
+                throw CLIError("no LICENSES notice covers: \(missing.joined(separator: ", ")) (add Applies-To)")
+            }
+            print("\(tools.count) bundled tool(s) covered by \(notices.count) notice(s)")
+            return
+        }
+        print(LicenseNotices.plainText(notices))
+    }
+
     static func take(_ flag: String, from args: inout [String]) -> String? {
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
         let value = args[i + 1]
@@ -609,6 +658,8 @@ struct KonvertCLI {
                    | --find <text> --replace <text> [--regex] [--case-sensitive]
                    | --case lower|upper|title|sentence [--trim] [--underscores])
                    [--ext keep|lower|<new>] [--number-conflicts] [--locale de_DE] [--dry-run] [--json]
+               konvert-cli version [--describe '<git describe --tags --long --dirty>'] [--count <n>] [--fallback VERSION] [--env]
+               konvert-cli licenses [<LICENSES dir>] [--check <tools dir>] [--source-offer <url>]
         """)
         exit(2)
     }

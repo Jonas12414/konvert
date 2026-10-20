@@ -32,6 +32,10 @@ in, "make it yours". Menu → "How to use Konvert…" is a cheat sheet generated
 needs no privacy permission (`GesturePermissions.required` is empty); the welcome and Settings → General → Permissions
 say so, and would explain a missing one with a button that only opens its System Settings pane.
 User-facing how-to: `README.md`.
+Release kit (T17w, unsigned): version from the `v<x.y.z>` git tag (else `VERSION`), build = commit count; menu → "About
+Konvert" (version, build, describe line, credits, `LICENSES/` notices with the LGPL source offer); "What's new" once after
+an update from the bundled `CHANGELOG.md` (`Scripts/changelog.sh`); `Scripts/make_dmg.sh` builds `build/Konvert-<version>.dmg`
+and prints the signing/notarization commands without running them.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
 ## Build / run / test (no Xcode, SwiftPM only)
@@ -41,6 +45,14 @@ KONVERT_PERF=1 Scripts/test.sh  # the same plus the speed budgets (quiet Mac onl
 Scripts/run.sh                  # package build/Konvert.app (ad-hoc signed) + relaunch
 Scripts/install.sh              # package + install to /Applications + relaunch (needed for open-at-login)
 Scripts/make_icon.sh            # regenerate Resources/AppIcon.icns (drawn by Scripts/make_icon.swift)
+Scripts/changelog.sh [--version 0.3.0] [--include-commits] [--write]   # T17w: CHANGELOG section from merged PR titles since the last tag (git only)
+Scripts/make_dmg.sh [build/Konvert.app] [--no-layout] [--out-dir DIR]  # T17w: build/<Name>-<version>.dmg; unsigned, prints the codesign/notarytool/stapler steps
+#   The default (layout) mode attaches the image visibly and drives Finder by AppleScript (Automation prompt the first
+#   time): Jonas at the terminal only. Workers: --no-layout on a fake bundle (Info.plist + the debug binary in a mktemp
+#   dir), never package_app.sh. The background is drawn per run by Scripts/make_dmg_background.swift via Scripts/swift.sh.
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli version --describe "$(git describe --tags --long --dirty --match 'v[0-9]*')" --count "$(git rev-list --count HEAD)" --fallback VERSION
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli licenses LICENSES [--check Vendor/Tools]   # notices as text; --check fails on an uncovered tool
+KONVERT_UI_SNAPSHOT=<dir> KONVERT_UI_SNAPSHOT_ONLY=release $(Scripts/swift.sh build --show-bin-path)/Konvert   # T17w: about*.png, whats-new*.png, about.txt only
 Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format + tool, pass/skip/fail + timing
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tools <file>    # ⇧⌥ wheel ids; `tool <id> <file> --out <dir>` runs one
@@ -259,7 +271,7 @@ them). See
   to `RenameTemplate`; `plainText`). App: `Welcome.swift` (`SystemPermissionProbe`: `AXIsProcessTrusted`,
   `IOHIDCheckAccess`, never a request; `GestureDemo` renders the HEIC wheels with `WheelView` into images once,
   `GestureDemoView` steps drag → wheel → armed → dropped → tools in a `.task` loop; `PermissionStatusView`; `WelcomeView`
-  (pages, Try it, Skip/Back/Next/Done); `HelpWindows` (opens both windows, `showWelcomeIfFirstRun` at launch marks the
+  (pages, Try it, Skip/Back/Next/Done); `HelpWindows` (opens both windows, `showAtLaunch` (T17w `LaunchGuide`) at launch marks the
   family seen when it opens)), `CheatSheetWindow.swift` (`CheatSheetView`, fixed column widths). See docs/PLAN.md
   "Welcome and How to use (T17u)".
 - T17v Scans → searchable PDF, `FileTools/ScanPDF.swift` (Vision + CoreImage only): `ScanPDFTool` (`scan-pdf`, label
@@ -277,6 +289,19 @@ them). See
   the snapshot). `ConversionOptions.scanCleanup` ← `Prefs.scanCleanup` (Settings → General → Output), `--no-cleanup`.
   The wheel's `drawLabel` breaks a label a second time when a half is still too wide ("Scans → / searchable / PDF").
   See docs/PLAN.md "Scans → searchable PDF (T17v)".
+- T17w release kit. Core `Release/`: `ReleaseVersion` (`parseDescribe` reads `git describe --tags --long --dirty` from
+  the right, `marketingVersion(fromTag:)` = 1–3 integers, `resolve(describe:commitCount:fallbackFile:)` tag → else the
+  `VERSION` file → else 0.0.0, build = commit count; `shellAssignments` for `eval` in `package_app.sh` via `konvert-cli
+  version --env`; `compare`), `Changelog` (`sections`/`section(for:)`: `## 0.3.0 — date`, `## [0.3.0] - date`, `## v0.3.0
+  (date)`, `### groups`, notes; `userFacing` drops "T17u: " and "(#20)"), `LaunchGuide.atLaunch` (first install → welcome;
+  newer version with a changelog section → What's new once, offering the welcome when the family changed (and marking
+  it seen); records `lastLaunchedVersion` before anything opens; dev binary never), `LicenseNotices` (`LICENSES/*.txt`:
+  `Key: value` header (Component, License, Applies-To, URL, Notice…, Order) + `---` + full text; `{SOURCE_OFFER_URL}` ←
+  Info.plist `KonvertSourceOfferURL`; `uncovered(tools:)` = bundled tools without a notice, `package_app.sh` refuses
+  then). App: `About.swift` (`AppInfo` from Info.plist, `AboutView`, `WhatsNewView`, `HelpWindows.showAtLaunch`/
+  `showAbout`/`showWhatsNew`). `package_app.sh` writes `CFBundleShortVersionString`/`CFBundleVersion`,
+  `KonvertGitDescribe`, `KonvertSourceOfferURL` (env `SOURCE_OFFER_URL`, placeholder `example.invalid`),
+  `NSHumanReadableCopyright`, and bundles `CHANGELOG.md` + `LICENSES/`. See docs/PLAN.md "Release kit (T17w)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -314,6 +339,11 @@ them). See
   sorter owns them). Tests and manual runs watch temp folders only (`Fixture.directory()`, `konvert-cli watch`), with
   `RuleStore`/`HistoryLog` on injected paths and `FolderTrash` for the Trash. Rules only take a folder's own files.
 - Never name or style it like Tangerine.
+- Release kit (T17w): never run codesign, notarytool or stapler from a script or a worker; `make_dmg.sh` only prints
+  them. Every executable in `Vendor/Tools` needs a `LICENSES/*.txt` with it in `Applies-To` (`package_app.sh` checks via
+  `konvert-cli licenses --check`). The What's new and welcome tests use a throwaway UserDefaults suite in the temp folder.
+  Release flow: bump `VERSION` → `Scripts/changelog.sh --write` → edit the wording → commit → `git tag v<version>` →
+  `Scripts/package_app.sh` → `Scripts/make_dmg.sh`.
 - Konvert never requests a privacy permission (no `AXIsProcessTrustedWithOptions` prompt, `IOHIDRequestAccess`,
   `CGRequestListenEventAccess`): it preflights, explains, and a button opens the pane. Tests use a fake `PermissionProbe`;
   the welcome flag tests use a throwaway UserDefaults suite in the temp folder, like the wheel settings (T17u).
