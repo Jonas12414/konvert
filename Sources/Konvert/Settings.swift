@@ -21,6 +21,8 @@ enum Prefs {
     static let rulesPausedKey = "rulesPaused"
     static let rulesPauseOnBatteryKey = "rulesPauseOnBattery"
     static let rulesPauseInLowPowerModeKey = "rulesPauseInLowPowerMode"
+    /// Scans → searchable PDF (T17v): crop photos to the page, straighten them, a little contrast. On by default.
+    static let scanCleanupKey = "scanCleanup"
 
     static let defaultQuality = 0.85
 
@@ -35,6 +37,7 @@ enum Prefs {
     static var historyEnabled: Bool { UserDefaults.standard.object(forKey: historyEnabledKey) as? Bool ?? true }
     static var rulesPauseOnBattery: Bool { flag(rulesPauseOnBatteryKey, default: true) }
     static var rulesPauseInLowPowerMode: Bool { flag(rulesPauseInLowPowerModeKey, default: true) }
+    static var scanCleanup: Bool { flag(scanCleanupKey, default: true) }
 
     /// `bool(forKey:)` with a default for "never set"; also reads `-key NO` from the command line (a string there).
     private static func flag(_ key: String, default value: Bool) -> Bool {
@@ -153,6 +156,7 @@ struct GeneralSettingsView: View {
     @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
     @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
     @AppStorage(Prefs.historyEnabledKey) private var historyEnabled = true
+    @AppStorage(Prefs.scanCleanupKey) private var scanCleanup = true
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var libreOfficeInstalled = OfficeConverter.isInstalled
@@ -200,6 +204,7 @@ struct GeneralSettingsView: View {
                 qualitySlider("Video quality (MP4, MOV, SDR MP4)", value: $videoQuality)
                 Toggle("Reveal converted files in Finder", isOn: $revealInFinder)
                 Toggle("Play a sound when done", isOn: $playSound)
+                Toggle("Scans → PDF: crop photos to the page and straighten them", isOn: $scanCleanup)
                 if !libreOfficeInstalled {
                     // A hint only: Konvert never installs or downloads LibreOffice itself.
                     Text("Install LibreOffice for exact PPTX/XLSX/DOCX → PDF")

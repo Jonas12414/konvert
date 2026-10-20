@@ -132,7 +132,7 @@ still don't appear, check that they're ticked in System Settings → Keyboard �
 
 ### PDF page tools
 
-⇧⌥ on a PDF gives 14 tools on two rings (the last one is Rename…, see below). The inner ring holds the page chores:
+⇧⌥ on a PDF gives 15 tools on two rings (the last two are Scan → searchable PDF and Rename…, see below). The inner ring holds the page chores:
 
 - **Split pages:** one PDF per page, in a new folder `<name> pages/` (`<name> p01.pdf`, `<name> p02.pdf`, …). Links,
   notes and each page's rotation are kept.
@@ -154,6 +154,29 @@ On the outer ring:
 Every result has **Undo** in the toast and in Recent; a folder goes to the Trash as a whole. Folder rules can use all
 of them, e.g. "Scans → Remove blank pages" or "Split pages" on a scan folder. Password-protected PDFs aren't changed.
 From Terminal: `konvert-cli tool split-pages|rotate-right|rotate-180|remove-blank|reverse-pages|extract-images file.pdf`.
+
+### Scans → searchable PDF
+
+Photographed a letter page by page? Select the photos (and any scanned PDFs), hold ⇧⌥ while dragging and pick
+**Scans → searchable PDF** ("Scan → searchable PDF" for one photo). You get one `<first file> (scan).pdf` next to the
+first file, and the toast says what happened: "4 pages · 1 blank removed · searchable".
+
+- **Order:** by name the way Finder sorts it ("Brief 2" before "Brief 10"). Straight from the camera or phone
+  (`IMG_0412.jpg`, `PXL_2026…`, `DSC01234.jpg`), with the time the photo was taken in every file: in the order you took
+  them. Rename the files first (Rename…) if you want another order.
+- **Upright:** turned by the photo's own orientation, and a page that lies upside down is turned the right way round
+  (Konvert reads the text to tell).
+- **Clean pages:** each photo is cropped to the sheet of paper, straightened (no more trapezoid pages) and gets a
+  little more contrast. When Konvert can't find the paper's edge, the photo is used as it is. Turn it off in
+  Settings → General → Output ("Scans → PDF: crop photos to the page and straighten them").
+- **One PDF:** A4 width, each page as tall as its photo, compressed (JPEG). Pages from PDFs are kept as they are.
+- **Searchable:** the text is recognized on your Mac (nothing is uploaded), in German and English: search, select and
+  copy work in Preview.
+- **No blank pages:** empty sheets (the back of a page) are dropped.
+
+**Undo** in the toast (and in Recent) moves the PDF to the Trash; the photos are never touched. A folder rule can do it
+too: "new photos in folder X → Scans → searchable PDF" makes one PDF of each batch that arrives (named after its first
+file). From Terminal: `konvert-cli tool scan-pdf IMG_*.jpg` (`--no-cleanup` to keep the photos uncropped).
 
 ### Rename files
 

@@ -14,6 +14,10 @@ import PDFKit
 ///   konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
 ///                                               prints the result path, or the text (read-qr, ocr-copy); with
 ///                                               --json, OCR prints {"progress":0.3} lines before the result
+///   konvert-cli tool scan-pdf <file>... [--no-cleanup]
+///                                               Scans → searchable PDF (T17v): all files → one "<first> (scan).pdf"
+///                                               (ordered by name, or by EXIF time for camera names), with its note
+///                                               "4 pages · 1 blank removed · searchable"
 ///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
 ///                                               every offered format (archive slices included) and tool, each in
 ///                                               a child process; a folder works too
@@ -102,13 +106,17 @@ struct KonvertCLI {
         let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
         let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
         let json = takeFlag("--json", from: &rest)
+        let cleanup = !takeFlag("--no-cleanup", from: &rest)
         if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
         // The app's child protocol: per-page progress lines (OCR), flushed at once, before the result line.
         let progress: (@Sendable (Double) -> Void)? = json ? { @Sendable value in printFlushed(ChildProgress.line(value)) } : nil
-        for file in try existingFiles(rest) {
+        let files = try existingFiles(rest)
+        // Scans → searchable PDF takes them all at once: one run, one result.
+        for group in tool.combinesSelection ? [files] : files.map({ [$0] }) {
             let start = Date()
             do {
-                switch try await registry.run(tool, on: file, options: .init(quality: quality, progress: progress), into: out) {
+                switch try await registry.run(tool, on: group, options: .init(quality: quality, progress: progress,
+                                                                              scanCleanup: cleanup), into: out) {
                 case .file(let result):
                     if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
                 case .noted(let result, let note):

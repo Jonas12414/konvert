@@ -170,6 +170,14 @@ public extension ToolRegistry {
         maxParallel: Int = 4,
         helper: String = "konvert-cli"
     ) async -> BatchResult {
+        // Scans → searchable PDF: the whole selection is one run, one file, one item (like "1 PDF").
+        if tool.combinesSelection, !inputs.isEmpty {
+            let ordered = tool.ordered(inputs)
+            let outcome: Result<ToolOutcome, any Error>
+            do { outcome = .success(try await runIsolated(tool, on: ordered, options: options, into: directory, helper: helper)) }
+            catch { outcome = .failure(error) }
+            return Self.batch([ordered], [outcome])
+        }
         var outcomes = [Result<ToolOutcome, any Error>?](repeating: nil, count: inputs.count)
         await withTaskGroup(of: (Int, Result<ToolOutcome, any Error>).self) { group in
             var queue = inputs.enumerated().makeIterator()
@@ -187,8 +195,13 @@ public extension ToolRegistry {
                 enqueue()
             }
         }
+        return Self.batch(inputs.map { [$0] }, outcomes)
+    }
+
+    /// One item per group of inputs (one input each, or the whole selection of a combining tool).
+    private static func batch(_ groups: [[URL]], _ outcomes: [Result<ToolOutcome, any Error>?]) -> BatchResult {
         var result = BatchResult()
-        for (input, outcome) in zip(inputs, outcomes) {
+        for (group, outcome) in zip(groups, outcomes) {
             let status: BatchItem.Status
             var outputs: [URL] = []
             var note: String?
@@ -219,7 +232,9 @@ public extension ToolRegistry {
                 result.errors.append(error.localizedDescription)
                 status = .failed(error.localizedDescription)
             }
-            result.items.append(BatchItem(inputs: [input], outputs: outputs, status: status, note: note))
+            // A combined run counts every input it took, like "1 PDF".
+            if case .cancelled = status { result.cancelled += group.count - 1 }
+            result.items.append(BatchItem(inputs: group, outputs: outputs, status: status, note: note))
         }
         return result
     }
