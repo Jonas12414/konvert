@@ -44,6 +44,8 @@ public extension Format {
     static let jp2 = Format(id: "jp2", name: "JPEG 2000", typeIdentifier: "public.jpeg-2000", kind: .image)
     static let ico = Format(id: "ico", name: "ICO", typeIdentifier: "com.microsoft.ico", kind: .image)
     static let icns = Format(id: "icns", name: "ICNS", typeIdentifier: "com.apple.icns", kind: .image)
+    /// AV1 still (or animated, from a GIF) via ffmpeg's libsvtav1: ImageIO reads AVIF but can't write it.
+    static let avif = Format(id: "avif", name: "AVIF", typeIdentifier: "public.avif", kind: .image)
 
     static let pdf = Format(id: "pdf", name: "PDF", typeIdentifier: "com.adobe.pdf", kind: .document)
     static let smallerPDF = Format(id: "pdf-smaller", name: "Smaller", typeIdentifier: "com.adobe.pdf", kind: .document,
@@ -59,6 +61,14 @@ public extension Format {
 
     static let mp4 = Format(id: "mp4", name: "MP4", typeIdentifier: "public.mpeg-4", kind: .video)
     static let mov = Format(id: "mov", name: "MOV", typeIdentifier: "com.apple.quicktime-movie", kind: .video)
+    /// HLG/PQ (iPhone HDR) video tone-mapped to BT.709 SDR H.264, for players that show HDR washed out or too dark.
+    /// After `.mp4` in `all`, so `matching(_:)` still finds MP4 for an MP4 file.
+    static let sdrMP4 = Format(id: "mp4-sdr", name: "SDR MP4", typeIdentifier: "public.mpeg-4", kind: .video,
+                               fileExtension: "mp4", nameSuffix: " (SDR)")
+    /// VP9 + Opus: the small one for the web.
+    static let webm = Format(id: "webm", name: "WebM", typeIdentifier: "org.webmproject.webm", kind: .video)
+    /// Matroska: a remux when the codecs allow it. macOS declares no type for it; this is the one players use.
+    static let mkv = Format(id: "mkv", name: "MKV", typeIdentifier: "org.matroska.mkv", kind: .video)
     static let mp3 = Format(id: "mp3", name: "MP3", typeIdentifier: "public.mp3", kind: .audio)
     static let m4a = Format(id: "m4a", name: "M4A", typeIdentifier: "com.apple.m4a-audio", kind: .audio)
     static let wav = Format(id: "wav", name: "WAV", typeIdentifier: "com.microsoft.waveform-audio", kind: .audio)
@@ -67,9 +77,9 @@ public extension Format {
 
     /// Every known format. Each converter decides its own wheel order; this list is the catalog.
     static let all: [Format] = [
-        .jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico, .icns,
+        .jpg, .png, .heic, .webp, .avif, .tiff, .gif, .bmp, .jp2, .ico, .icns,
         .pdf, .smallerPDF, .combinedPDF, .docx, .rtf, .odt, .txt, .html,
-        .mp4, .mov, .mp3, .m4a, .wav, .aiff, .flac, .csv, .xlsx, .json, .srt, .vtt,
+        .mp4, .sdrMP4, .mov, .webm, .mkv, .mp3, .m4a, .wav, .aiff, .flac, .csv, .xlsx, .json, .srt, .vtt,
         .extract, .zip, .sevenZip, .tarGz, .tarXz,
     ]
 
@@ -77,7 +87,7 @@ public extension Format {
         let id = id.lowercased()
         return all.first { $0.id == id }
             ?? ["jpeg": .jpg, "tif": .tiff, "htm": .html, "aif": .aiff, "tgz": .tarGz, "txz": .tarXz, "7zip": .sevenZip,
-                "webvtt": .vtt, "unzip": .extract][id]
+                "webvtt": .vtt, "unzip": .extract, "sdr": .sdrMP4, "matroska": .mkv][id]
     }
 
     /// The format a file of this type already is, if Konvert knows it.

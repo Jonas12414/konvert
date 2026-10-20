@@ -37,7 +37,8 @@ enum Prefs {
         set { UserDefaults.standard.set(newValue.storage, forKey: hiddenFormatsKey) }
     }
 
-    /// Video targets (MP4, MOV) use the video quality, everything else the photo quality.
+    /// Video targets (MP4/MOV/MKV re-encodes, SDR MP4) use the video quality, everything else the photo quality (AVIF
+    /// too). WebM is VP9 at a fixed CRF 32.
     static func quality(for format: Format) -> Double {
         format.kind == .video ? videoQuality : photoQuality
     }
@@ -122,8 +123,8 @@ struct SettingsView: View {
                 }
             }
             Section("Output") {
-                qualitySlider("Photo quality (JPG, HEIC, WebP)", value: $photoQuality)
-                qualitySlider("Video quality (MP4, MOV)", value: $videoQuality)
+                qualitySlider("Photo quality (JPG, HEIC, WebP, AVIF)", value: $photoQuality)
+                qualitySlider("Video quality (MP4, MOV, SDR MP4)", value: $videoQuality)
                 Toggle("Reveal converted files in Finder", isOn: $revealInFinder)
                 Toggle("Play a sound when done", isOn: $playSound)
                 if !libreOfficeInstalled {

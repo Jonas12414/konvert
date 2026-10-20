@@ -1,7 +1,8 @@
 # Konvert
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files or folders → format wheel → drop.
-Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR, OCR: copy text / text / searchable PDF).
+Hold ⇧⌥ instead → tools wheel (compress, smaller PNG, resize, rotate, strip metadata, trim borders, read QR, OCR: copy
+text / text / searchable PDF).
 Ways in without the gesture (T17l): Finder right-click → Services ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy
 Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click mode (click, arrows + Return, 1–9/0, Esc).
 User-facing how-to: `README.md`.
@@ -23,6 +24,8 @@ Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotli
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
+KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked  # T17m: 3 screenshots, gradient, margins PNG/PDF, landscape JPG
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
 plutil -p build/Konvert.app/Contents/Info.plist                                  # NSServices entries of the packaged app
 /System/Library/CoreServices/pbs -read_bundle build/Konvert.app                  # how macOS parses them (registers nothing)
 /System/Library/CoreServices/pbs -dump | grep -A3 NSBundlePath | grep -i konvert # which Konvert.app Finder's services point at
@@ -55,6 +58,13 @@ ships without module files here.
   `Converters/DataConverter` (CSV/TSV ↔ JSON ↔ XLSX through `Data/`: `CSV` + `Table`, `JSONTable` (ordered, numbers kept
   as written), `XLSX` (own OOXML writer/reader), `Zip` (deflate via Compression, CRC-32, for XLSX only)),
   `Converters/SubtitleConverter` (SRT ↔ VTT).
+  T17m, smaller files: `FFmpegCapabilities` (`ffmpeg -encoders`/`-filters` once per process via posix_spawn, never GCD;
+  hides WebM/AVIF/MKV/SDR MP4 slices whose encoder is missing; `ToneMapping` = `scale_vt` VideoToolbox, else zscale),
+  `Converters/AVIF` (SVT-AV1 stills from ImageIO pixels, animated GIF → AVIS; no alpha: white), `MediaConverter` WebM
+  (VP9 CRF 32 + Opus), MKV (remux, else H.264/AAC; mov_text → SRT), SDR MP4 (HLG/PQ only, `MediaStreams.isHDR`; WebM and
+  GIF from HDR are tone-mapped too). `FileTools/LossyPNG` (+ `PaletteQuantizer`, `IndexedPNG`, `ImageQuality` = SSIM,
+  `RGBABitmap`): Compress on a PNG and `SmallerPNGTool` (TIFF/BMP), refused below SSIM 0.95. `FileTools/TrimTool`
+  (+ `BorderTrim`): PNG/TIFF/BMP crop, PDF CropBox. See docs/PLAN.md "Smaller files notes".
 - `Wheel/`: UI-free wheel logic, unit-tested: `WheelLayout` (one or two rings, hit-testing; the click wheel hits only the
   drawn wheel, `margin: 0`), `SliceArming` (dwell before a slice is the drop target), `WheelPicker` (click mode: the slice
   under the mouse is selected at once, click picks, arrows/Tab walk in wheel order skipping greyed slices, Return picks,
@@ -98,7 +108,10 @@ ships without module files here.
 - Tests that encode video go in a `.serialized` suite: parallel ffmpeg runs starve the timing tests (promise
   timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason. The archive and
   data suites are serialized too (dozens of tar/ditto/qlmanage/LibreOffice runs at once made
-  `partialDeliveryConvertsWhatArrived` miss its 2 s).
+  `partialDeliveryConvertsWhatArrived` miss its 2 s). T17m's suites hang off one serialized `SmallerFilesTests` with the
+  lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.
+- New ffmpeg outputs are gated by `FFmpegCapabilities` (hidden when the encoder is missing) and tested with an injected
+  list. Never block on GCD inside a `static let` initializer: other threads wait on it.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
 - Never overwrite user files. Output goes next to the original unless a directory is passed.
 - Never name or style it like Tangerine.

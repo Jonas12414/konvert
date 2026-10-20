@@ -41,8 +41,8 @@ Rules:
 | 0 | Foundation | SwiftPM, no Xcode project; engine, CLI, tests, packaging scripts | `Scripts/test.sh` green | ✅ 2026-10-18 |
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
-| 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). Open: WebM/MKV/AVIF output, HDR→SDR tone mapping | iPhone MOV → MP4 in < 0.1 s | 🟡 core done 2026-10-18 |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. Open: crop, trim, speed, lossy PNG (palette quantization) | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), gesture untested |
+| 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). Open: manual crop, speed | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 
@@ -54,7 +54,9 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - **Distribution: direct first** (Developer ID + notarization + Sparkle + Lemon Squeezy/Paddle license).
   The sandbox makes "write next to the original" and bundled helper tools painful, so the App Store comes second, if at all.
 - **ffmpeg ships as a separate executable** (like Tangerine), which keeps LGPL compliance simple. H.264/HEVC/AAC encode through Apple's VideoToolbox/AudioToolbox, so no codec patent exposure.
-- **WebP encode via cwebp** (ImageIO only decodes WebP). AVIF encode moves to Phase 3 via ffmpeg; ImageIO can't write it.
+- **WebP encode via cwebp** (ImageIO only decodes WebP). **AVIF encode via ffmpeg + SVT-AV1** (T17m); ImageIO can't write it.
+- **Lossy PNG in pure Swift** (T17m), no pngquant binary (GPL) and no libimagequant: median cut + k-means + edge-aware
+  dithering, our own indexed-PNG writer on the Compression framework.
 
 ## Known gaps / risks
 1. **The gesture is unproven.** Global mouse monitors plus the drag pasteboard should see Finder drags (Dropover-style). Needs Jonas's test.
@@ -70,7 +72,8 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
    the original"), never overwrites, and deletes the temp copies. Gesture untested until Jonas tries Photos/Mail; a Live
    Photo may promise HEIC + MOV, which leaves no common format and no wheel. Legacy sources that list one type for
    several files only deliver the first one.
-3. **Animated GIF → WebP** keeps the first frame only (cwebp). gif2webp comes in Phase 3.
+3. **Animated GIF → WebP** keeps the first frame only (cwebp). gif2webp comes in Phase 3. (GIF → AVIF keeps the
+   animation since T17m.)
 4. **Office fidelity** will never be pixel-perfect without MS Office/LibreOffice.
 5. **The 188-conversion matrix** needs a real-file fixture set (`Tests/Fixtures/real/`, gitignored).
 
@@ -245,6 +248,77 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   to System Settings → Keyboard → Keyboard Shortcuts → Services to hide them. The menu lists the ways that are on.
 - **Not done:** promised files on the icon; switching formats ↔ tools inside the click wheel; a keyboard shortcut for the
   services (users can set one in System Settings).
+
+## Smaller files notes (T17m)
+- **What and where:** ⇧ wheel: **AVIF** for images (after WebP; an image's wheel now has 11 slices, so two rings with
+  JPG/PNG · HEIC · WebP · AVIF · PDF · TIFF inside; Settings → Wheel can hide JPEG 2000 or AVIF to get one ring back),
+  **SDR MP4 · WebM · MKV** for videos (MP4, MOV, SDR MP4, WebM, GIF, MP3, M4A, WAV, MKV). ⇧⌥ wheel: **Compress** on a PNG
+  is now lossy-with-a-floor, **Smaller PNG** for TIFF/BMP, **Trim borders** for PNG/TIFF/BMP and PDFs (after Strip
+  metadata; a PNG over 2048 px then has 11 tools, two rings). CLI ids: `avif`, `webm`, `mkv`, `mp4-sdr`, tools
+  `png-smaller`, `trim`.
+- **Encoders probed once** (`FFmpegCapabilities`): `ffmpeg -encoders` and `-filters`, parsed, cached for the process
+  (`static let`), asked only after a converter's type check (a `konvert-cli` child converting a PDF never runs it), warmed
+  at app launch. WebM needs libvpx-vp9 + libopus, AVIF libsvtav1, MKV an H.264 encoder, SDR MP4 that plus `scale_vt` +
+  `hwupload` (or zscale + tonemap). Missing → the slice is hidden, not greyed. The probe uses posix_spawn and a blocking
+  `poll`/`read`, nothing from GCD: every thread that asks waits on the `static let`, and a GCD-based probe starved with
+  them under load (20 s stall in the test suite). Tests inject `FFmpegCapabilities` (`MediaConverter(capabilities:)`,
+  `ImageConverter(capabilities:)`); `.empty` = no ffmpeg.
+- **Lossy PNG** (`LossyPNG`, `PaletteQuantizer`, `IndexedPNG`, `ImageQuality`, `RGBABitmap`): decode straight RGBA in the
+  image's own colour space (vImage un-premultiplies); histogram with run-length counting (≤ 262,144 exact colours, else
+  6/5-bit buckets with their means); median cut in libimagequant's weighted, alpha-premultiplied RGBA (A 0.625, R 0.5,
+  G 1, B 0.45), splitting the box with the most error at the weighted median of its widest channel (256-bin histogram +
+  in-place partition, no sort); histograms over 16,384 colours are merged to 5/4/3 bits for this; 3 k-means rounds; an
+  entry that mostly stands for one colour snaps to it exactly (flat UI stays exact); nearest colour by a green-sorted
+  search with early exit; ≤ 256 colours in the image → exact palette, lossless. **Quality floor:** SSIM ≥ 0.95
+  (`ImageQuality.ssim` = ffmpeg's/x264's 8×8-on-4×4 integer SSIM, per R/G/B over white; a test checks it against
+  ffmpeg's `ssim` within 0.01). Undithered first (cheap, and SSIM's best case: SSIM counts dither grain as lost
+  structure); below the floor → no palette (photos, noisy skies), Compress falls back to the old lossless PNG or says
+  "already as small as it gets". Above it, a serpentine Floyd–Steinberg remap whose strength fades to 0 where luma jumps
+  6–24 levels to a neighbour (text and UI edges stay crisp, gradients and shadows don't band), carried error clamped to
+  ±40; kept when it also passes the floor. Writer: colour type 3, 1/2/4/8-bit by palette size, translucent entries
+  first so tRNS is short, filter 0 per row, zlib = Compression's raw DEFLATE + header + Adler-32, CRC-32 from `Zip`,
+  sRGB chunk or the source's ICC profile (iCCP), pHYs DPI (Retina 144 stays). Other metadata (EXIF) is dropped. Not
+  ≥ 5 % smaller → nothing written ("already as small"). Compression is Apple's zlib level 5, so files come out a few
+  % larger than pngquant's level 9.
+- **Trim borders** (`TrimTool`, `BorderTrim`): background = the four corner patches' median colour, and **all four must
+  agree** within 16 levels per channel (so a title bar or a sidebar touching one edge is never a "border"; ECECEC vs white
+  is 19); rows/columns are border while all but 0.2 % of their pixels match (a dust speck). Transparent pixels match
+  each other. Images: lossless crop of the upright pixels, same format (PNG/TIFF/BMP); JPG/HEIC left out (re-encode,
+  photos rarely have borders). PDFs: each page rendered at 100 dpi (≤ 12 MP) in its own unrotated space, the CropBox set
+  to the content + 1 pt (PDFKit `setBounds(_:for: .cropBox)`), MediaBox, text and images untouched; blank pages keep
+  theirs. Runs in the `konvert-cli` child like every PDF tool. No border anywhere → "No border to trim in X"; all border →
+  "X is all border" (skips).
+- **AVIF** (`AVIF`): stills decoded by ImageIO (upright, into sRGB, or kept Display P3 for iPhone photos), raw RGB to
+  ffmpeg, SVT-AV1 all-intra (`-svtav1-params avif=1`, preset 6), CRF = 63 − 40 × photo quality (0.85 → 29), full-range
+  BT.709 4:2:0, tagged with `setparams` (ffmpeg ignores `-color_primaries` once frames carry their own). Animated GIF:
+  ffmpeg decodes the GIF (timing kept) → AV1 sequence (AVIS, preset 8, loops), transparent pixels flattened onto white
+  (`drawbox` copy under an `overlay`). **No alpha:** ffmpeg's AVIF muxer wants a monochrome alpha stream, SVT-AV1 has no
+  4:0:0, so transparency becomes white like JPG. `SVT_LOG=1` keeps SVT's banner out of error messages. Animated WebP/APNG
+  → the first frame only.
+- **WebM:** VP9 CRF 32 (`-b:v 0`, `-row-mt 1`, `-deadline good -cpu-used 4`), yuv420p, Opus 96 kb/s. Fixed CRF, the video
+  quality setting doesn't apply. **MKV:** stream copy when video ∈ H.264/HEVC/AV1/VP8/VP9/MPEG-4/MPEG-2/ProRes/MJPEG and
+  every audio stream ∈ AAC/MP3/Opus/Vorbis/FLAC/ALAC/AC-3/E-AC-3/DTS/PCM; else that part is re-encoded (H.264
+  VideoToolbox / AAC). QuickTime text subtitles become SRT, SRT/ASS/WebVTT/DVD/PGS are copied, others dropped. The
+  display matrix (rotation) survives the remux. MKV *input* isn't recognised yet (macOS declares no type for .mkv).
+- **SDR MP4 / tone mapping:** offered for videos, greyed "not HDR" unless the probe sees HLG (`arib-std-b67`) or PQ
+  (`smpte2084`): `MediaStreams.isHDR`. Software decode, then `format=p010le,hwupload,scale_vt=…` with BT.709 matrix,
+  primaries and transfer (VTPixelTransferSession, Apple's own HDR → SDR tone mapping), then h264_videotoolbox at the
+  video quality, BT.709 tags, AAC copied, faststart. Checked with grey patches: PQ code 0x80
+  (~90 nits) comes out 0xB9, 0xE0 (~2,000 nits) 0xFD; HLG 0x80 → 0x61. WebM and GIF from an HDR source get the same
+  chain with `hwdownload` (VP9/palette need software frames). Fallback when ffmpeg has zimg: zscale → tonemap (Hable).
+  Neither → the slice is hidden. The rewrap MOV → MP4 stays a rewrap (HDR kept, 0.1 s); SDR is the separate slice.
+- **Tests:** `SmallerFilesTests` (one serialized parent: media, then trim, then lossy PNG). Quantizing is seconds of
+  CPU in a debug build; with the lossy PNG tests running at the start of a full run, `partialDeliveryConvertsWhatArrived`
+  missed its 2 s GCD delivery in every run on a loaded Mac (load 30–60); with them last it passed 3 of 3 (and the hot
+  loops use raw pointers: 1.5 s → 0.3 s for a 900 × 600 remap in debug). Fixtures are drawn in-test (CoreGraphics +
+  CoreText screenshots, gradients, margins, a landscape; ffmpeg `testsrc2`/`color` clips, libx265 10-bit HLG/PQ).
+  `KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked` writes the full-size fixtures.
+- **Numbers** (release CLI, M-series, generated fixtures, Mac at load 20–30): Retina screenshot 2880 × 1800 880 KB → 326 KB
+  (−63 %, 0.66 s, SSIM 0.994), window screenshot with shadow 1600 × 1100 251 → 96 KB (−62 %), 1440 × 900 274 → 97 KB
+  (−64 %), smooth gradient 778 → 103 KB (−87 %, undithered, SSIM 0.975); 10 s 1080p30 H.264 14.6 MB → WebM 8.2 MB in
+  7.6 s (SSIM 0.981), → MKV 0.16 s (copy); 10 s 1080p HLG HEVC 18.3 MB → SDR MP4 8.4 MB in 3.2 s; 12 MP landscape JPEG
+  2.06 MB → AVIF 78 KB in 0.54 s (SSIM 0.968; HEIC 503 KB, WebP 240 KB); 3 s GIF 472 → 182 KB animated AVIF;
+  trim 1200 × 1600 page → 900 × 1100 in 36 ms, A4 PDF CropBox in 0.06–0.4 s. Full table in the PR.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

@@ -10,7 +10,7 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 
 1. **⇧-drag** (the main gesture). Hold ⇧ while you drag files or folders, in Finder or anywhere else. The format
    wheel appears at the cursor; drop on a slice. Hold ⇧⌥ for the tools wheel (compress, resize, rotate, strip
-   metadata, read QR, OCR). Settings → Gesture can change ⇧ to ⇧⌃.
+   metadata, trim borders, read QR, OCR). Settings → Gesture can change ⇧ to ⇧⌃.
 2. **Right-click → Services** (Finder). Select files, right-click, open **Services** at the bottom of the menu (some
    macOS versions also list them under **Quick Actions**), then pick:
    - **Convert with Konvert…**: the format wheel opens at the mouse.
@@ -36,3 +36,18 @@ macOS reads the services from the app when it launches (Konvert calls `NSUpdateD
 /Applications and from a build started with `Scripts/run.sh` alike. If they're missing, run
 `/System/Library/CoreServices/pbs -update` and relaunch Finder (⌥-right-click Finder in the Dock → Relaunch). If they
 still don't appear, check that they're ticked in System Settings → Keyboard → Keyboard Shortcuts… → Services.
+
+## Smaller files for sending
+
+- **Screenshots (PNG):** ⇧⌥ → **Compress** gives them a 256-colour palette, like pngquant/TinyPNG: typically 60–65 %
+  smaller, with the colour profile and Retina DPI kept and no visible change (Konvert refuses the palette when the
+  image would look different, SSIM below 0.95, and then keeps it lossless). **Smaller PNG** does the same for TIFF and
+  BMP screenshots.
+- **Trim borders** (⇧⌥): cuts white margins, a solid frame or transparent padding off screenshots (PNG/TIFF/BMP) and
+  scanned pages. For PDFs only each page's crop box changes; nothing is re-rendered.
+- **AVIF** (⇧ wheel, images): a fraction of a JPG's size (a 12 MP test landscape: 2 MB JPEG → 78 KB AVIF, where WebP
+  gives 240 KB at about the same quality). An animated GIF becomes an animated AVIF. Transparency becomes white.
+- **WebM** (⇧ wheel, videos): VP9 + Opus for the web. **MKV**: a lossless rewrap when the codecs allow it.
+- **SDR MP4** (⇧ wheel, iPhone HDR videos): tone-maps HLG/Dolby Vision/HDR10 to normal SDR H.264, for players and
+  apps that show HDR washed out or too dark. Greyed out for videos that aren't HDR.
+- These slices appear when the installed ffmpeg has the encoders (Homebrew's does: libsvtav1, libvpx-vp9, libopus).
