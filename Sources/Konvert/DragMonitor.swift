@@ -3,7 +3,10 @@ import KonvertCore
 import UniformTypeIdentifiers
 
 /// Watches system-wide mouse drags and fires once per drag when files are being dragged with the gesture's keys
-/// held (⇧ or ⇧⌃, Settings; plus ⌥ for the tools). Mouse monitors need no Accessibility permission.
+/// held (⇧ or ⇧⌃, Settings; plus ⌥ for the tools). Mouse monitors need no Accessibility permission, and neither do
+/// the drag pasteboard or `NSEvent.modifierFlags`: `GesturePermissions.required` is empty (T17u). A key-event global
+/// monitor or an event tap here would need Accessibility / Input Monitoring: add it there, and the welcome and
+/// Settings → General explain it with a button that opens the pane.
 /// `isEnabled` is the menu's Enabled toggle; Settings → Ways in can switch the gesture off for good.
 @MainActor
 final class DragMonitor {
