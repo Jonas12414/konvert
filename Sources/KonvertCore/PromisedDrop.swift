@@ -18,6 +18,25 @@ public final class PromisedDrop: Sendable {
     /// Photos may first download an original from iCloud, so be patient.
     public static let defaultTimeout: Duration = .seconds(180)
 
+    /// When `run` stops waiting for promised files that haven't arrived: `.after(defaultTimeout)` in the app and the CLI.
+    /// Tests end the wait on an event instead, because a wall-clock timeout races the source's delivery, and on a busy
+    /// machine a delivery can be seconds late (`partialDeliveryConvertsWhatArrived` lost that race at 2 s).
+    public struct Deadline: Sendable {
+        let expire: @Sendable () async -> Void
+
+        /// The wait ends when `expire` returns, or earlier once every file arrived or the drop was cancelled
+        /// (then the task running `expire` is cancelled).
+        public init(_ expire: @escaping @Sendable () async -> Void) {
+            self.expire = expire
+        }
+
+        public static func after(_ timeout: Duration) -> Deadline {
+            Deadline { try? await Task.sleep(for: timeout) }
+        }
+
+        public static var `default`: Deadline { .after(PromisedDrop.defaultTimeout) }
+    }
+
     public static var downloadsFolder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
@@ -83,10 +102,10 @@ public final class PromisedDrop: Sendable {
         engine: ConversionEngine = .shared,
         options: ConversionOptions = .init(),
         maxParallel: Int = 4,
-        timeout: Duration = PromisedDrop.defaultTimeout,
+        deadline: Deadline = .default,
         onReceived: (@Sendable (Int) async -> Void)? = nil
     ) async -> BatchResult {
-        await run(into: destination, timeout: timeout, onReceived: onReceived) { files in
+        await run(into: destination, deadline: deadline, onReceived: onReceived) { files in
             var result = BatchResult()
             var pending: [URL] = []
             for file in files {
@@ -119,22 +138,22 @@ public final class PromisedDrop: Sendable {
         into destination: URL,
         options: ConversionOptions = .init(),
         maxParallel: Int = 4,
-        timeout: Duration = PromisedDrop.defaultTimeout,
+        deadline: Deadline = .default,
         onReceived: (@Sendable (Int) async -> Void)? = nil
     ) async -> BatchResult {
-        await run(into: destination, timeout: timeout, onReceived: onReceived) { files in
+        await run(into: destination, deadline: deadline, onReceived: onReceived) { files in
             await registry.runAll(tool, on: files, options: options, into: destination, maxParallel: maxParallel)
         }
     }
 
     private func run(
         into destination: URL,
-        timeout: Duration,
+        deadline: Deadline,
         onReceived: (@Sendable (Int) async -> Void)?,
         process: ([URL]) async -> BatchResult
     ) async -> BatchResult {
         defer { discard() }
-        let received = await collect(timeout: timeout)
+        let received = await collect(until: deadline)
         guard !Task.isCancelled else {
             return BatchResult(cancelled: promisedCount, items: [BatchItem(inputs: [], status: .cancelled)])
         }
@@ -161,11 +180,11 @@ public final class PromisedDrop: Sendable {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// Waits until every promised file arrived or `timeout` passed, then stops listening.
-    func collect(timeout: Duration) async -> (files: [URL], errors: [String]) {
+    /// Waits until every promised file arrived or `deadline` passed, then stops listening.
+    func collect(until deadline: Deadline) async -> (files: [URL], errors: [String]) {
         let state = state
         let timer = Task {
-            try? await Task.sleep(for: timeout)
+            await deadline.expire()
             guard !Task.isCancelled else { return }
             state.withLock { deliveries -> CheckedContinuation<Void, Never>? in
                 deliveries.timedOut = true

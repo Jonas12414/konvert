@@ -6,6 +6,10 @@ import Testing
 
 /// Synthetic fixtures: left half translucent orange, right half opaque blue.
 enum Fixture {
+    /// `KONVERT_PERF=1 Scripts/test.sh` also enforces speed budgets. Without it, timing tests only bound hangs: a loaded
+    /// Mac (the parallel suite, other builds) misses a wall-clock budget now and then, and that hid real failures.
+    static let checksPerformance = ProcessInfo.processInfo.environment["KONVERT_PERF"] == "1"
+
     static func directory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KonvertTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

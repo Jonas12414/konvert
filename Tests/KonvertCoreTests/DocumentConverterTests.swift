@@ -186,13 +186,15 @@ import Testing
         return out + "LAST-ROW-MARKER\n"
     }
 
-    @Test func tenMegabyteCSVToPDFFinishesWithinBudget() async throws {
+    /// The pagination hang (#88) shows as the time limit. The 30 s budget is a performance check (`KONVERT_PERF=1`):
+    /// 12 s on a quiet run, 20 s with the Mac loaded.
+    @Test(.timeLimit(.minutes(5))) func tenMegabyteCSVToPDFFinishesWithinBudget() async throws {
         let file = try write(csv(megabytes: 10), as: "csv", name: "big")
         let started = Date()
         let output = try await engine.convert(file, to: .pdf)
         let seconds = Date().timeIntervalSince(started)
         print("10 MB CSV -> PDF: \(String(format: "%.1f", seconds)) s")
-        #expect(seconds < 30, "took \(seconds) s")
+        if Fixture.checksPerformance { #expect(seconds < 30, "took \(seconds) s") }
         let document = try pdf(output)
         #expect(document.pageCount > 100)
         #expect(document.page(at: document.pageCount - 1)?.string?.contains("LAST-ROW-MARKER") == true)

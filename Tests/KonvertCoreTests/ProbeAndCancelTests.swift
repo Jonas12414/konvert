@@ -133,14 +133,15 @@ let soundOnly = MediaStreams(hasAudio: true, hasVideo: false)
     }
 }
 
-/// Stands in for a slow converter: every conversion runs `sleep 30` through `Tools`. Takes `.slow` files, which
-/// aren't documents, so they run in-process like images and media (no `konvert-cli` child).
+/// Stands in for a slow converter: every conversion runs `sleep 600` through `Tools` (so only a kill ends it within a
+/// test's time limit). Takes `.slow` files, which aren't documents, so they run in-process like images and media (no
+/// `konvert-cli` child).
 struct SleepingConverter: Converter {
     func outputs(for type: UTType) -> [Format] { type.preferredFilenameExtension == "slow" ? [.rtf] : [] }
 
     func convert(_ request: ConversionRequest) async throws -> URL {
         try Data("partial".utf8).write(to: request.output)
-        try await Tools.run("/bin/sleep", ["30"])
+        try await Tools.run("/bin/sleep", ["600"])
         return request.output
     }
 }
@@ -156,13 +157,12 @@ struct SleepingConverter: Converter {
         return (dir, files)
     }
 
-    @Test func cancellingKillsTheRunningTool() async throws {
-        let task = Task { try await Tools.run("/bin/sleep", ["30"]) }
+    /// The tool would sleep 10 minutes: the task returning within the time limit means it was killed, not waited for.
+    @Test(.timeLimit(.minutes(1))) func cancellingKillsTheRunningTool() async throws {
+        let task = Task { try await Tools.run("/bin/sleep", ["600"]) }
         try await Task.sleep(for: .milliseconds(300))
-        let start = Date()
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(Date().timeIntervalSince(start) < 5, "killed, not waited for")
     }
 
     @Test func aCancelledTaskDoesntStartTheTool() async throws {
@@ -176,15 +176,13 @@ struct SleepingConverter: Converter {
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 
-    @Test func cancellingABatchLeavesNoPartialOutput() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingABatchLeavesNoPartialOutput() async throws {
         let (dir, files) = try texts(3)
         let engine = ConversionEngine(converters: [SleepingConverter()])
         let task = Task { await engine.convertAll(files, to: .rtf, maxParallel: 2) }
         try await Task.sleep(for: .milliseconds(300))
-        let start = Date()
         task.cancel()
         let result = await task.value
-        #expect(Date().timeIntervalSince(start) < 5)
         #expect(result == BatchResult(cancelled: 3))
         let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
         #expect(left == ["note 1.slow", "note 2.slow", "note 3.slow"])
@@ -220,7 +218,7 @@ struct SleepingConverter: Converter {
 
         let task = Task { try await ConversionEngine.shared.convertIsolated(note, to: .pdf, tool: script.path, timeout: 60) }
         var scratch = ""
-        for _ in 0..<100 where scratch.isEmpty {
+        for _ in 0..<400 where scratch.isEmpty { // up to 20 s for the child to start on a loaded Mac
             try await Task.sleep(for: .milliseconds(50))
             scratch = (try? String(contentsOf: scratchFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
@@ -233,10 +231,11 @@ struct SleepingConverter: Converter {
         #expect(!FileManager.default.fileExists(atPath: scratch), "the scratch folder is gone")
     }
 
-    /// Whether a process with `pattern` in its arguments runs, waiting up to 3 s for the `expected` answer.
+    /// Whether a process with `pattern` in its arguments runs, waiting up to 10 s for the `expected` answer: generous
+    /// for a loaded Mac, and still well short of the 30 s the fake helper would live if the cancel didn't kill it.
     func running(matching pattern: String, untilItIs expected: Bool) async -> Bool {
         var found = !expected
-        for _ in 0..<60 {
+        for _ in 0..<200 {
             let pgrep = Process()
             pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
             pgrep.arguments = ["-f", pattern]
@@ -250,16 +249,15 @@ struct SleepingConverter: Converter {
         return found
     }
 
-    @Test func cancellingAPromisedDropStopsWaiting() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingAPromisedDropStopsWaiting() async throws {
         let root = try Fixture.directory()
         let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
         let drop = try PromisedDrop(source: FixtureSource(files: [], unwritten: 2), scratchRoot: root)
-        let task = Task { await drop.run(to: .jpg, into: downloads, timeout: .seconds(60)) }
+        // A deadline that never passes: if the run returns within the time limit, the cancel ended the wait.
+        let task = Task { await drop.run(to: .jpg, into: downloads, deadline: .after(.seconds(3600))) }
         try await Task.sleep(for: .milliseconds(200))
-        let start = Date()
         task.cancel()
         let result = await task.value
-        #expect(Date().timeIntervalSince(start) < 2)
         #expect(result == BatchResult(cancelled: 2), "no \"didn't arrive in time\" error")
         #expect(!FileManager.default.fileExists(atPath: drop.folder.path))
     }
@@ -267,13 +265,6 @@ struct SleepingConverter: Converter {
 
 @Suite(.enabled(if: MediaConverter.available, "needs ffmpeg + ffprobe"), .serialized)
 struct MediaCancelTests {
-    final class Flag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = false
-        var isSet: Bool { lock.withLock { value } }
-        func set() { lock.withLock { value = true } }
-    }
-
     /// A long MPEG-4 Part 2 clip (MP4 needs a re-encode, so it takes a while): 2 s encoded, then looped by stream copy.
     func longClip(in dir: URL) async throws -> URL {
         let short = dir.appendingPathComponent("short.mov"), long = dir.appendingPathComponent("long.mov")
@@ -287,19 +278,19 @@ struct MediaCancelTests {
         return long
     }
 
-    @Test func cancellingKillsFFmpegAndDeletesItsPartialFile() async throws {
+    @Test(.timeLimit(.minutes(2))) func cancellingKillsFFmpegAndDeletesItsPartialFile() async throws {
         let dir = try Fixture.directory()
         let video = try await longClip(in: dir)
-        let started = Flag()
-        let task = Task {
-            await ConversionEngine.shared.convertAll([video], to: .mp4, options: .init(progress: { _ in started.set() }))
-        }
-        for _ in 0..<200 where !started.isSet { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(started.isSet, "ffmpeg reported progress")
-        let start = Date()
-        task.cancel()
+        // Cancelled inside ffmpeg's first progress report, so a busy Mac can't delay the cancel itself.
+        let canceller = CancelOnFirstProgress()
+        let task = Task { await ConversionEngine.shared.convertAll([video], to: .mp4, options: .init(progress: canceller.progress)) }
+        canceller.watch(task)
         let result = await task.value
-        #expect(Date().timeIntervalSince(start) < 4)
+        #expect(canceller.reports > 0, "ffmpeg reported progress")
+        // Killed, not left to finish: an ffmpeg that ran on reports the clip's end (1.0). Measured in the clip, not in
+        // seconds; the seconds are a performance check (`KONVERT_PERF=1`), a loaded Mac takes longer to reap a process.
+        #expect(canceller.highestProgress < 0.9, "ffmpeg got to \(canceller.highestProgress)")
+        if Fixture.checksPerformance, let cancelled = canceller.cancelledAt { #expect(.now - cancelled < .seconds(4)) }
         #expect(result == BatchResult(cancelled: 1))
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["long.mov"], "no partial long.mp4")
     }
