@@ -8,6 +8,8 @@ public struct TrimEditor: Sendable, Equatable {
     public let frameDuration: Double
     /// Keyframes, ascending (empty for audio): where fast mode really starts.
     public let keyframes: [Double]
+    /// No picture: handles step in hundredths, and "fast" copies the sound packet by packet.
+    public let isAudio: Bool
     public private(set) var inPoint: Double
     public private(set) var outPoint: Double
     public private(set) var playhead: Double
@@ -19,6 +21,7 @@ public struct TrimEditor: Sendable, Equatable {
         self.duration = max(duration, 0)
         frameDuration = frameRate.flatMap { $0 > 0 && $0 <= 1000 ? 1 / $0 : nil } ?? 0.01
         self.keyframes = keyframes.sorted()
+        isAudio = frameRate == nil
         inPoint = 0
         outPoint = self.duration
         playhead = 0
@@ -144,6 +147,10 @@ public struct TrimEditor: Sendable, Equatable {
     /// Below the toggle: what the export will do.
     public var modeNote: String {
         switch mode {
+        case .fast where isAudio:
+            return "Copies the sound as it is, instant · cuts within about 1/40 s (WAV, AIFF, FLAC: to the sample)"
+        case .exact where isAudio:
+            return "Re-encodes the selection · cuts on the sample (WAV, AIFF, FLAC stay lossless)"
         case .fast where keyframes.isEmpty:
             return "Lossless copy, instant"
         case .fast:
