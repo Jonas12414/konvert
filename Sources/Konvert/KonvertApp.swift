@@ -20,6 +20,8 @@ struct KonvertApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private lazy var services = ServiceProvider(model: model)
+    private let menuBarDrop = MenuBarDrop()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let folder = ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT"] {
@@ -27,6 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         model.start()
+        // Ways in besides the gesture: Finder services (Info.plist NSServices) and drops on the menu-bar icon.
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
+        menuBarDrop.onDrop = { [weak model] urls, mode, iconFrame in
+            model?.droppedOnMenuBarIcon(urls, mode: mode, iconFrame: iconFrame)
+        }
+        menuBarDrop.start()
     }
 }
 
@@ -34,13 +43,24 @@ struct MenuContent: View {
     @Bindable var model: AppModel
     @Environment(\.openSettings) private var openSettings
     @AppStorage(Prefs.modifierKey) private var modifier = GestureModifier.shift.rawValue
+    @AppStorage(Prefs.gestureEnabledKey) private var gestureEnabled = true
+    @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
+    @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
 
     private var gesture: GestureModifier { GestureModifier(rawValue: modifier) ?? .shift }
 
     var body: some View {
         Toggle("Enabled", isOn: $model.isEnabled)
-        Text("Hold \(gesture.title) while dragging files")
-        Text("Hold \(gesture.toolsTitle) for tools")
+        if gestureEnabled {
+            Text("Hold \(gesture.title) while dragging files")
+            Text("Hold \(gesture.toolsTitle) for tools")
+        }
+        if servicesEnabled {
+            Text("Or right-click files → Services → Convert with Konvert…")
+        }
+        if menuBarDropEnabled {
+            Text("Or drop files on this icon (⌥ for tools)")
+        }
         if model.runningJobs > 0 {
             Button("Cancel running conversion") { model.cancelAll() }
         }

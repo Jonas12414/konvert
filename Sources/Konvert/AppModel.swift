@@ -12,7 +12,8 @@ struct RecentConversion: Identifiable {
     var title: String { place.map { "\(output.lastPathComponent) — \($0)" } ?? output.lastPathComponent }
 }
 
-/// Wires the drag monitor to the wheel and runs conversions.
+/// Wires the ways in (the ⇧-drag gesture, Finder services, drops on the menu-bar icon) to the wheel and runs
+/// conversions.
 @MainActor
 @Observable
 final class AppModel {
@@ -43,8 +44,14 @@ final class AppModel {
             self?.toast.show("Too quick: rest on a slice for a moment, then let go", style: .info)
         }
         EscapeKey.shared.onPress = { [weak self] in
+            guard let self else { return }
+            if self.wheel.isPicking {
+                Log.drag.notice("Esc: click wheel closed")
+                self.wheel.hide()
+                return
+            }
             Log.convert.notice("Esc pressed")
-            self?.cancelAll()
+            self.cancelAll()
         }
         monitor.start()
     }
@@ -53,16 +60,21 @@ final class AppModel {
 
     /// The gesture shows the formats, plus ⌥ the tools. Pressing ⌥ while the format wheel is up switches to the tools.
     private func presentWheel(for urls: [URL], mode: WheelMode, at point: NSPoint) {
-        let types = urls.compactMap(ConversionEngine.contentType(of:))
-        let tools = { [weak self] in
-            self?.toolWheel(self?.registry.tools(for: urls) ?? [], count: urls.count, probing: urls)
-        }
-        let content = mode == .tools ? tools()
-            : formatWheel(engine.formats(for: urls) + engine.packFormats(for: urls), types: types, count: urls.count,
-                          probing: urls)
+        let content = wheelContent(for: urls, mode: mode)
         Log.drag.notice("\(mode.rawValue, privacy: .public) wheel: \(content?.labels.joined(separator: " | ") ?? "(none)", privacy: .public)")
         guard let content else { return }
-        wheel.show(content, at: point, upgrade: mode == .tools ? nil : tools)
+        wheel.show(content, at: point, upgrade: mode == .tools ? nil : { [weak self] in
+            self?.wheelContent(for: urls, mode: .tools)
+        })
+    }
+
+    /// The format or tools wheel for files on disk: the same slices whichever way the files came in.
+    private func wheelContent(for urls: [URL], mode: WheelMode) -> WheelContent? {
+        if mode == .tools {
+            return toolWheel(registry.tools(for: urls), count: urls.count, probing: urls)
+        }
+        return formatWheel(engine.formats(for: urls) + engine.packFormats(for: urls),
+                           types: urls.compactMap(ConversionEngine.contentType(of:)), count: urls.count, probing: urls)
     }
 
     /// Photos, Mail, Safari: the files don't exist yet, so the wheel is built from the promised types (no probe).
@@ -117,6 +129,60 @@ final class AppModel {
             })
     }
 
+    // MARK: ways in without the gesture (Finder services, drops on the menu-bar icon)
+
+    /// A Finder service ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy Text (OCR)") with its files.
+    func runService(_ service: KonvertService, on urls: [URL]) {
+        guard Prefs.servicesEnabled else {
+            toast.show("Finder services are off in Konvert's Settings", style: .info)
+            return
+        }
+        guard !urls.isEmpty else {
+            toast.show("No files reached Konvert", style: .info)
+            return
+        }
+        switch service {
+        case .convert: pickWheel(for: urls, mode: .formats, at: NSEvent.mouseLocation)
+        case .tools: pickWheel(for: urls, mode: .tools, at: NSEvent.mouseLocation)
+        case .copyText: copyText(from: urls)
+        }
+    }
+
+    /// Files dropped on the menu-bar icon: the wheel hangs just below the icon.
+    func droppedOnMenuBarIcon(_ urls: [URL], mode: WheelMode, iconFrame: NSRect) {
+        pickWheel(for: urls, mode: mode, at: NSPoint(x: iconFrame.midX, y: iconFrame.minY))
+    }
+
+    /// The click wheel: the same slices as the gesture's, picked by click or keyboard; the output goes next to the
+    /// originals through the same jobs and toast.
+    private func pickWheel(for urls: [URL], mode: WheelMode, at point: NSPoint) {
+        let content = wheelContent(for: urls, mode: mode)
+        Log.drag.notice("click \(mode.rawValue, privacy: .public) wheel: \(content?.labels.joined(separator: " | ") ?? "(none)", privacy: .public)")
+        guard let content else {
+            toast.show(mode == .tools ? "No tools for \(Self.describe(urls))" : "Konvert can't convert \(Self.describe(urls))",
+                       style: .info)
+            return
+        }
+        wheel.showForPicking(content, files: urls, at: point)
+    }
+
+    /// "Konvert: Copy Text (OCR)": no wheel. The images and PDFs of the selection are read, the text goes to the
+    /// clipboard, the toast shows its start.
+    private func copyText(from urls: [URL]) {
+        guard let tool = registry.tool(id: CopyTextTool.toolID) else { return }
+        let inputs = urls.filter { tool.applies(to: $0) }
+        guard !inputs.isEmpty else {
+            toast.show("Copy text reads images and PDFs", style: .info)
+            return
+        }
+        run(tool, on: inputs)
+    }
+
+    /// "“Brief.pdf”" or "these 3 files", for toasts.
+    private nonisolated static func describe(_ urls: [URL]) -> String {
+        urls.count == 1 ? "“\(urls[0].lastPathComponent)”" : "these \(urls.count) files"
+    }
+
     // MARK: jobs
 
     /// Runs one drop's work as a job that Esc, a click on the toast or the menu can cancel. Cancelling kills the
@@ -134,9 +200,9 @@ final class AppModel {
     private func jobsChanged() {
         runningJobs = jobs.count
         if !jobs.isEmpty, Prefs.escapeCancels {
-            EscapeKey.shared.register()
+            EscapeKey.shared.register(for: .jobs)
         } else {
-            EscapeKey.shared.unregister()
+            EscapeKey.shared.unregister(for: .jobs)
         }
     }
 

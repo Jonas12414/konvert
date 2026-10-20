@@ -2,6 +2,9 @@
 
 Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files or folders → format wheel → drop.
 Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR, OCR: copy text / text / searchable PDF).
+Ways in without the gesture (T17l): Finder right-click → Services ("Convert with Konvert…", "Konvert Tools…", "Konvert: Copy
+Text (OCR)") and files dropped on the menu-bar icon open the same wheel in click mode (click, arrows + Return, 1–9/0, Esc).
+User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
 ## Build / run / test (no Xcode, SwiftPM only)
@@ -20,7 +23,14 @@ Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotli
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
+plutil -p build/Konvert.app/Contents/Info.plist                                  # NSServices entries of the packaged app
+/System/Library/CoreServices/pbs -read_bundle build/Konvert.app                  # how macOS parses them (registers nothing)
+/System/Library/CoreServices/pbs -dump | grep -A3 NSBundlePath | grep -i konvert # which Konvert.app Finder's services point at
 ```
+Services registration: a packaged `build/Konvert.app` gets registered with Launch Services, and pbs picks up its services by
+itself (seen 2026-10-20, without launching it). In a worker worktree, undo that when done:
+`lsregister -u <worktree>/build/Konvert.app && /System/Library/CoreServices/pbs -update`
+(`lsregister` = `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister`).
 Always use `Scripts/swift.sh`, never bare `swift`. This Mac's CLT 26.2 install contains stale 2023/24 files
 (`module.modulemap`, `*.private.swiftinterface`) that break builds. The wrapper runs an APFS clone of the CLT
 with them removed. `Scripts/swift.sh --list-stale` shows them; the header of `Scripts/swift.sh` has the
@@ -45,9 +55,16 @@ ships without module files here.
   `Converters/DataConverter` (CSV/TSV ↔ JSON ↔ XLSX through `Data/`: `CSV` + `Table`, `JSONTable` (ordered, numbers kept
   as written), `XLSX` (own OOXML writer/reader), `Zip` (deflate via Compression, CRC-32, for XLSX only)),
   `Converters/SubtitleConverter` (SRT ↔ VTT).
-- `Wheel/`: UI-free wheel logic, unit-tested: `WheelLayout` (one or two rings, hit-testing), `SliceArming` (dwell before
-  a slice is the drop target), `GestureModifier` (⇧ or ⇧⌃, + ⌥ = tools), `WheelFilter` (formats hidden per kind; the
+- `Wheel/`: UI-free wheel logic, unit-tested: `WheelLayout` (one or two rings, hit-testing; the click wheel hits only the
+  drawn wheel, `margin: 0`), `SliceArming` (dwell before a slice is the drop target), `WheelPicker` (click mode: the slice
+  under the mouse is selected at once, click picks, arrows/Tab walk in wheel order skipping greyed slices, Return picks,
+  1–9/0 pick directly, Esc / hole / outside cancels; `Key(keyCode:characters:shift:)`), `GestureModifier` (⇧ or ⇧⌃,
+  + ⌥ = tools), `WheelFilter` (formats hidden per kind; the
   archive slices ZIP/7z/TAR.GZ only while the wheel stays one ring, TAR.XZ only for folders and archives).
+- `FinderService.swift`: `KonvertService` (the three Finder services: `NSMessage`, menu title, `NSSendFileTypes`; must match
+  the `NSServices` block in `Scripts/package_app.sh`, `FinderServiceTests` parses the script's plist and checks) and
+  `ServicePasteboard` (service/drop pasteboard → file URLs: `public.file-url` items + legacy `NSFilenamesPboardType`, order
+  kept, deduplicated, reference URLs resolved, missing files dropped, promises never called in).
 - `Tool.swift` + `FileTools/`: the ⇧⌥ tools. `Tool` protocol (`applies(to: ToolInput)` by type, so promised files get
   tools too; `run` → file or text), `ToolRegistry` (wheel order, `run` places `<name><nameSuffix>.<ext>` without
   overwriting, `runIsolated` puts PDFs in the `konvert-cli tool --json` child, `runAll` batches; "nothing to gain"
@@ -67,7 +84,13 @@ ships without module files here.
   Settings gesture keys, ⌥ held at drag start = tools), `Wheel.swift` (non-activating panel + `WheelView`, which draws
   `WheelLayout` and is the drop target; release detected by polling mouse buttons, the same poll switches formats →
   tools once ⌥ goes down), `AppModel` (each drop is a cancellable job, 4 files in parallel), `Toast` (click: cancel /
-  reveal in Finder), `EscapeKey` (Esc hot key only while a job runs), `Settings` (`Prefs` keys). See docs/PLAN.md "T17e".
+  reveal in Finder), `EscapeKey` (Esc hot key only while a job runs or the click wheel is up), `Settings` (`Prefs` keys;
+  "Ways in" toggles `entryGesture`/`entryServices`/`entryMenuBarDrop`, default on). See docs/PLAN.md "T17e".
+  T17l: `ServiceProvider` (`NSApp.servicesProvider`, one `@objc <message>:userData:error:` per service, set at launch +
+  `NSUpdateDynamicServices()`), `MenuBarDrop` (finds MenuBarExtra's status bar window by its `NSStatusBarButton`, registers
+  it for file URLs and becomes its delegate, forwarding everything else to any previous delegate; ⌥ at the drop = tools),
+  `WheelController.showForPicking` (click mode: `WheelPanel` can become key without activating Konvert, `.activeAlways`
+  tracking area, outside clicks via global + local mouse monitors). See docs/PLAN.md "Ways in (T17l)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
@@ -79,6 +102,8 @@ ships without module files here.
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
 - Never overwrite user files. Output goes next to the original unless a directory is passed.
 - Never name or style it like Tangerine.
+- A new or renamed Finder service changes `KonvertService`, `ServiceProvider` and the `NSServices` block in
+  `Scripts/package_app.sh` together (`FinderServiceTests` and the snapshot's `services.txt` check them).
 - Archives: never let bsdtar or ditto extract onto disk directly; everything goes through `SafeExtraction`. No `rm` in
   code paths: scratch lives in the engine's work folder, which the engine deletes (temp-then-move).
 - No installs and no network: archives and data use only what macOS ships (`/usr/bin/tar`, `/usr/bin/ditto`,

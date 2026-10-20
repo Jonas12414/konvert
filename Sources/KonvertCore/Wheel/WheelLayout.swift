@@ -68,11 +68,12 @@ public struct WheelLayout: Sendable, Equatable {
     }
 
     /// The slice under a point given relative to the wheel's centre (y up); nil for the cancel hole and for points
-    /// more than `hitMargin` outside the wheel. Slices are bigger targets than they look: the gap between the rings
-    /// goes to the nearer ring, and up to `hitMargin` beyond the outer ring still counts for it.
-    public func slice(at offset: CGPoint) -> Int? {
+    /// more than `margin` outside the wheel. Slices are bigger targets than they look: the gap between the rings
+    /// goes to the nearer ring, and for a drop up to `hitMargin` beyond the outer ring still counts for it. The click
+    /// wheel passes 0: a click outside the drawn wheel closes it.
+    public func slice(at offset: CGPoint, margin: CGFloat = WheelLayout.hitMargin) -> Int? {
         let radius = hypot(offset.x, offset.y)
-        guard sliceCount > 0, radius >= holeRadius, radius <= outerRadius + Self.hitMargin else { return nil }
+        guard sliceCount > 0, radius >= holeRadius, radius <= outerRadius + max(margin, 0) else { return nil }
         let ring = rings.indices.dropLast()
             .first { radius < (rings[$0].outerRadius + rings[$0 + 1].innerRadius) / 2 }
             .map { rings[$0] } ?? rings[rings.count - 1]

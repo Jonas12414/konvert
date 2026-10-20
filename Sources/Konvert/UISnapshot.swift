@@ -5,7 +5,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Dev aid: `KONVERT_UI_SNAPSHOT=<folder> build/Konvert.app/Contents/MacOS/Konvert` draws a few wheels and toasts into
-/// PNGs and quits, to check the drawing (two rings, greyed-out and armed slices, toast hints) without the gesture.
+/// PNGs and quits, to check the drawing (two rings, greyed-out and armed slices, the click wheel, toast hints) without
+/// the gesture. `services.txt` lists the bundle's Finder services and whether the provider answers each one.
 @MainActor
 enum UISnapshot {
     /// The ⇧ wheel's labels for one dragged file with this extension (nil = a folder), as the app builds them.
@@ -14,6 +15,44 @@ enum UISnapshot {
         let engine = ConversionEngine.shared
         let formats = engine.formats(for: type) + engine.packFormats(forTypes: [type])
         return WheelFilter().visible(formats, for: [type]).map(\.name)
+    }
+
+    private static func wheelView(_ labels: [String], caption: String, unavailable: [Int: String],
+                                  clickMode: Bool = false) -> WheelView {
+        let side = WheelLayout(sliceCount: labels.count).diameter
+        let view = WheelView(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.configure(labels: labels, caption: caption, clickMode: clickMode)
+        view.setUnavailable(unavailable)
+        return view
+    }
+
+    private static func write(_ view: NSView, to folder: URL, as name: String) {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    /// The `NSServices` this bundle declares and whether `ServiceProvider` has each method (`<message>:userData:error:`).
+    private static func writeServicesReport(to file: URL) {
+        let provider = ServiceProvider(model: nil)
+        let entries = Bundle.main.infoDictionary?["NSServices"] as? [[String: Any]] ?? []
+        var lines = ["\(entries.count) Finder service(s) in \(Bundle.main.bundlePath)/Contents/Info.plist"]
+        for entry in entries {
+            let message = entry["NSMessage"] as? String ?? "?"
+            let title = (entry["NSMenuItem"] as? [String: String])?["default"] ?? "?"
+            let types = (entry["NSSendFileTypes"] as? [String] ?? []).joined(separator: ", ")
+            let answers = provider.responds(to: Selector("\(message):userData:error:"))
+            lines.append("\(title)  →  \(message):userData:error:  [\(types)]  provider answers: \(answers ? "yes" : "NO")")
+        }
+        // Where MenuBarDrop hooks in: the status bar window, and the delegate it would forward to.
+        if let (window, _) = MenuBarDrop.statusItem() {
+            let delegate = window.delegate.map { String(describing: type(of: $0)) } ?? "none"
+            lines.append("menu-bar icon: \(type(of: window)) holds the NSStatusBarButton; window delegate before Konvert's: \(delegate)")
+        } else {
+            lines.append("menu-bar icon: not created yet when launching finished (MenuBarDrop looks again every 0.5 s)")
+        }
+        try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
     static func render(into folder: URL) {
@@ -41,16 +80,31 @@ enum UISnapshot {
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
-            let side = WheelLayout(sliceCount: item.labels.count).diameter
-            let view = WheelView(frame: NSRect(x: 0, y: 0, width: side, height: side))
-            view.appearance = NSAppearance(named: .darkAqua)
-            view.configure(labels: item.labels, caption: item.caption)
-            view.setUnavailable(item.unavailable)
+            let view = wheelView(item.labels, caption: item.caption, unavailable: item.unavailable)
             view.simulateHover(item.hover, then: item.pending)
-            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(item.name).png"))
+            write(view, to: folder, as: item.name)
         }
+        // T17l click mode (a Finder service, a drop on the menu-bar icon): digits on the slices, the hint below, the
+        // selection from the mouse (`hover`) or the keys.
+        let photo = realWheel("jpg")
+        let twenty = images + ["JPEG 2000", "1 PDF", "DOCX", "RTF", "ODT", "TXT", "HTML", "MP4", "MOV", "CSV"]
+        let clickCases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?,
+                          keys: [WheelPicker.Key])] = [
+            ("13-click-photo-just-opened", photo, "1 file", [:], nil, []),
+            ("14-click-photo-mouse-on-png", photo, "1 file", [:], photo.firstIndex(of: "PNG"), []),
+            ("15-click-pdf-tools-arrows-to-copy-text", pdfTools, "Tools · 1 file", [:], nil,
+             Array(repeating: .next, count: (pdfTools.firstIndex(of: "Copy text") ?? 0) + 1)),
+            ("16-click-twenty-slices-outer-ring-selected", twenty, "3 files", [:], 8, []),
+            ("17-click-silent-video-mouse-on-greyed-mp3", ["MOV", "GIF", "MP3", "M4A", "WAV"], "1 file",
+             [2: "no audio track", 3: "no audio track", 4: "no audio track"], 2, []),
+            ("18-click-folder-from-menu-bar-left-arrow", realWheel(nil), "1 file", [:], nil, [.previous]),
+        ]
+        for item in clickCases {
+            let view = wheelView(item.labels, caption: item.caption, unavailable: item.unavailable, clickMode: true)
+            view.simulateClickMode(hovering: item.hover, keys: item.keys)
+            write(view, to: folder, as: item.name)
+        }
+        writeServicesReport(to: folder.appendingPathComponent("services.txt"))
         let toasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?)] = [
             ("toast-working", "Converting to MP4… 34 %", .working, .cancel),
             ("toast-done", "IMG_0042.jpg · 2.4 MB", .done, .reveal),
@@ -60,6 +114,9 @@ enum UISnapshot {
             ("toast-copied-text", CopiedText.toast(["Stadtwerke Süd GmbH\nKundenservice\n" + String(repeating: "x", count: 1200)],
                                                    toolID: CopyTextTool.toolID), .done, nil),
             ("toast-no-text", "No text found in IMG_0042.jpg", .info, nil),
+            // T17l: what the click wheel and the services say when they can't help.
+            ("toast-cant-convert", "Konvert can't convert “notes.konvert-unknown”", .info, nil),
+            ("toast-services-off", "Finder services are off in Konvert's Settings", .info, nil),
         ]
         for toast in toasts {
             let host = NSHostingView(rootView: ToastView(text: toast.text, style: toast.style, hint: toast.hint))
@@ -73,5 +130,13 @@ enum UISnapshot {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(toast.name).png"))
         }
+        // Settings with the "Ways in" section (reads the current preferences, changes nothing).
+        let settings = NSHostingView(rootView: SettingsView())
+        let settingsWindow = NSWindow(contentRect: NSRect(origin: .zero, size: settings.fittingSize), styleMask: .borderless,
+                                      backing: .buffered, defer: false)
+        settingsWindow.appearance = NSAppearance(named: .darkAqua)
+        settingsWindow.contentView = settings
+        settings.layoutSubtreeIfNeeded()
+        write(settings, to: folder, as: "settings-ways-in")
     }
 }
