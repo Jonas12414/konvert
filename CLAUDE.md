@@ -18,6 +18,9 @@ Rename… (T17s): ⇧⌥ on any selection → one window with a live preview (te
 replace with regex, case; extension keep/lowercase/change); conflicts and invalid names in red block Rename until fixed
 or numbered " 2"; never overwrites; the batch is one history entry whose Undo renames everything back. Also
 `konvert-cli rename` and a folder-rule action ("Scan {date} {n:2}").
+Settings → Wheel (T17t): per kind of file (PDFs separate from documents), the formats and the tools wheel can be
+reordered (drag), thinned out (untick) and pinned (★ = inner ring when there are two), with a live preview, "Reset to
+defaults" and "Use my most-used" (from the history, a button, never automatic). The CLI and folder rules list everything.
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -58,6 +61,8 @@ $(Scripts/swift.sh build --show-bin-path)/konvert-cli rename *.jpg --template '{
 #   anything is red; --number-conflicts adds " 2"). --find/--replace [--regex] [--case-sensitive], --case lower|upper|
 #   title|sentence [--trim] [--underscores], --ext keep|lower|<ext>, --start, --locale, --json. `watch <dir> --rename '<t>'`.
 KONVERT_RENAME_SAMPLES=<dir> Scripts/test.sh --filter writesRenameSamplesWhenAsked   # T17s: EXIF photos, dated scans
+#   T17t: the snapshot also draws settings-wheel-*.png + wheel-*.png (photo tools as shipped / 2 hidden → one ring, PDF
+#   tools 4 pinned, photo formats after "Use my most-used") and wheel-settings.txt (slices per ring); made-up settings.
 #   The snapshot also draws rename-*.png (template with a taken name, numbered, regex, case, invalid, two folders),
 #   rule-editor-rename.png, and writes rename-preview.txt + rename-undo.txt (a real rename + Undo in a temp folder).
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]   # T17p: prints the result
@@ -107,8 +112,15 @@ ships without module files here.
   drawn wheel, `margin: 0`), `SliceArming` (dwell before a slice is the drop target), `WheelPicker` (click mode: the slice
   under the mouse is selected at once, click picks, arrows/Tab walk in wheel order skipping greyed slices, Return picks,
   1–9/0 pick directly, Esc / hole / outside cancels; `Key(keyCode:characters:shift:)`), `GestureModifier` (⇧ or ⇧⌃,
-  + ⌥ = tools), `WheelFilter` (formats hidden per kind; the
-  archive slices ZIP/7z/TAR.GZ only while the wheel stays one ring, TAR.XZ only for folders and archives).
+  + ⌥ = tools), `WheelFilter` (Settings → Wheel after the type filter: hide/order/pin per `WheelKind` for formats and
+  tools → `WheelArrangement` (items + pinned count); the archive slices ZIP/7z/TAR.GZ only while the wheel stays one
+  ring, TAR.XZ only for folders and archives). T17t `WheelConfig.swift`: `WheelKind` (image, pdf, video, audio,
+  document, data, archive; `sampleType` for the preview), `WheelSlicePrefs` (order/hidden/pinned by id: `listed`,
+  `arranged`, `move`, `setPinned`, `usingMostUsed`), `WheelConfig` (versioned JSON in UserDefaults `wheelConfig`, takes
+  over the old `hiddenFormats`; `load(from:)`/`save(to:)` take the UserDefaults, tests pass a throwaway suite),
+  `WheelUsage` (picks per wheel/kind/id from `HistoryEntry`s: one per batch, no rule or cancelled runs).
+  `WheelLayout(sliceCount:pinned:)`: pinned slices = the inner ring (3–8, ≤ 14 outside); catalogs per kind:
+  `ConversionEngine.catalog(for: WheelKind)` / `sampleWheel(for:)`, `ToolRegistry.catalog(for:)` / `sampleWheel(for:)`.
 - `FinderService.swift`: `KonvertService` (the three Finder services: `NSMessage`, menu title, `NSSendFileTypes`; must match
   the `NSServices` block in `Scripts/package_app.sh`, `FinderServiceTests` parses the script's plist and checks) and
   `ServicePasteboard` (service/drop pasteboard → file URLs: `public.file-url` items + legacy `NSFilenamesPboardType`, order
@@ -203,7 +215,8 @@ ships without module files here.
   ICCBased/Indexed/named), /Decode, ImageMask, /SMask → alpha → PNG)). `ToolOutcome.noted(URL, String)` (`file`, `note`)
   carries a note: `ChildResult.note`, `BatchResult.notes`, `BatchItem.note` → `HistoryEntry.message`, the app toast and
   `RuleRun.toast` (one file), the CLI and matrix. `RuleMatcher.outputExists` knows folder outputs. A PDF's ⇧⌥ wheel has
-  14 slices since T17s's Rename… (two rings, page chores inside). See docs/PLAN.md "PDF page tools (T17q)".
+  14 slices since T17s's Rename… (two rings, page chores inside; Settings → Wheel (T17t) can hide or pin them). See
+  docs/PLAN.md "PDF page tools (T17q)".
 - T17s Rename… (`Rename/`, Core, UI-free): `RenameSpec` (mode template/replace/case, sort, extension handling,
   `numberConflicts`; Codable) + `RenameText` (replace, case), `RenameTemplate` (tokens `{name} {n} {n:3} {date[:fmt]}
   {time[:fmt]} {ext} {folder}`, `{{ }}`; `Formatters`: Gregorian, injected locale/time zone), `CaptureDate` (EXIF →
@@ -253,6 +266,8 @@ ships without module files here.
   sorter owns them). Tests and manual runs watch temp folders only (`Fixture.directory()`, `konvert-cli watch`), with
   `RuleStore`/`HistoryLog` on injected paths and `FolderTrash` for the Trash. Rules only take a folder's own files.
 - Never name or style it like Tangerine.
+- Settings → Wheel (T17t) only changes what the app's wheels show. Tests never touch the real defaults
+  (`online.jonasjancke.konvert`): `WheelConfig.load(from:)`/`save(to:)` get a throwaway `UserDefaults(suiteName:)`.
 - A new or renamed Finder service changes `KonvertService`, `ServiceProvider` and the `NSServices` block in
   `Scripts/package_app.sh` together (`FinderServiceTests` and the snapshot's `services.txt` check them).
 - Archives: never let bsdtar or ditto extract onto disk directly; everything goes through `SafeExtraction`. No `rm` in

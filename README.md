@@ -33,6 +33,22 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 **Settings → Ways in** has a switch for each way in (all on by default). Switching the services off makes Konvert
 ignore them; Finder keeps listing them until they're unticked in System Settings as above.
 
+### Your own wheels (Settings → Wheel)
+
+Each kind of file (photos, PDFs, videos, audio, documents, spreadsheets, archives and folders) has its own format wheel
+and its own tools wheel. **Settings → Wheel** shows one at a time, with a live preview of the wheel next to it:
+- **drag** a row to change the order (slice 1 sits at 12 o'clock, the rest follow clockwise);
+- **untick** a row to hide that slice. Hiding two of a photo's tools (say Read QR and Text (OCR)) brings its ⇧⌥ wheel
+  back to one ring;
+- **★** pins a slice to the inner ring when the wheel has two rings (more than 10 slices); on one ring pinned slices
+  simply come first;
+- **Use my most-used** puts the formats or tools you picked most for that kind (from the history) first, and pins the
+  top six when the wheel has two rings. It only happens when you click it;
+- **Reset to defaults** undoes all of it for that kind.
+
+New formats and tools from a later version show up at the end, ticked. A selection that mixes kinds (a photo and a
+PDF) hides what either hides and keeps the default order. The command line and folder rules always offer everything.
+
 ### Undo and Recent
 
 - **Undo:** the toast after a conversion has an **Undo** button; **⌘Z** does the same while the toast is up. Undo moves

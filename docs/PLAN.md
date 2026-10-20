@@ -46,6 +46,7 @@ Rules:
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
+| 6d | Wheel settings | ✅ T17t: Settings → Wheel per kind (PDFs separate) for the formats and the tools wheel: drag to reorder, hide, ★ pin to the inner ring, reset, "Use my most-used" from the history; live preview; versioned store with the old hidden formats taken over | the photo tools wheel is one ring again | 🟡 built 2026-10-20, untested by hand |
 | 6c | Folder rules | ✅ T17o: opt-in rules (no defaults) watch chosen folders via FSEvents and run any wheel format or tool on new files (filter by kind/extension/name, output next to the original or a subfolder, keep or trash the original), settle wait, loop guard, batched toast with Undo, history, run on existing files, Pause all, power pause | Jonas's HEIC downloads turn into JPGs by themselves | 🟡 built 2026-10-20, untested by hand |
 
 Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about an hour a day.
@@ -120,7 +121,7 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   files in Finder. The toast stays while the cursor is on it.
 - **Settings:** gesture ⇧ or ⇧⌃ (tools = that + ⌥; ⇧⌃ lets Konvert run next to Tangerine), photo and video quality
   (video = MP4/MOV re-encodes), hidden formats per kind of dragged file (`WheelFilter`, stored as
-  `hiddenFormats` = `{"image": ["ico", …]}`).
+  `hiddenFormats` = `{"image": ["ico", …]}`; since T17t replaced by Settings → Wheel, see "Wheel settings (T17t)").
 - `Tools` now waits for stdout's end before finishing, so ffmpeg's last progress block isn't lost (it made
   `webmIsTranscodedToH264WithProgress` flaky).
 
@@ -574,6 +575,49 @@ folder-rule action. Core in `Sources/KonvertCore/Rename/`, UI-free and tested; t
   temp folder).
 - **Open:** a per-folder counter for cross-folder batches (the counter runs over the whole batch now), insert/remove
   characters at a position, EXIF fields beyond the date (camera model, GPS place), a rename rule with the other modes.
+
+## Wheel settings (T17t)
+- **Why:** each new tool (OCR, PDF tools, Trim, Speed, Rename) pushed slices onto an outer ring: a photo's ⇧⌥ wheel had
+  11 slices on two rings, a PDF's 14. Before T17t, Settings could only hide formats, never tools, in a fixed order.
+- **Settings → Wheel** (its own tab; General only points to it): Formats (⇧) / Tools (⇧⌥), a kind of file (Photos and
+  images, PDFs, Videos, Audio, Documents, Spreadsheets and data, Archives and folders; PDFs are a kind of their own now,
+  `WheelKind`, because their wheels have little in common with a DOCX's), and that wheel's list: drag a row to reorder,
+  untick to hide, ★ to pin to the inner ring. "Reset to defaults" and "Use my most-used" act on the kind shown. The
+  preview on the right is the real `WheelView` (scaled, not a drop target) for one sample file of that kind (a JPG, a
+  PDF, a MOV, an MP3, a DOCX, a CSV, a ZIP) as the filter arranges it, with "N slices, one ring / two rings, K inside".
+  The list holds everything the wheel can offer for that kind (`ConversionEngine.catalog(for: WheelKind)`,
+  `ToolRegistry.catalog(for:)`), so a photo's list also has Smaller PNG and Trim borders, which only PNG/TIFF/BMP get.
+- **Store:** `WheelConfig` (Core, Codable) as JSON in UserDefaults under `wheelConfig`:
+  `{"version":1,"formats":{"image":{"order":[…],"hidden":[…],"pinned":[…]}},"tools":{"pdf":{…}}}`, ids of formats and
+  tools, sets sorted, untouched kinds left out. Unreadable → defaults; unknown kinds (a later version) dropped. The
+  first read without it takes over the old `hiddenFormats` (documents' hidden formats go to PDFs too); the old key is
+  left alone for an older Konvert.
+- **Order rules** (`WheelSlicePrefs`): the wheel shows the user's order, then ids it doesn't know in default order,
+  so a tool added in a later version shows up at the end, ticked. A hidden id stays hidden even while it isn't offered
+  (no ffmpeg) and when it comes back. A kind never reordered keeps the default order, new tools included in place.
+  Pinned slices always come first; the list mirrors that: dropping a row among the pinned ones pins it, below them
+  unpins it, right at the border keeps its pin; ★ moves a row to that border. Ids missing right now keep their place
+  in the stored order.
+- **Engine:** `WheelFilter` (formats and tools) runs after the type filter: hidden out (for a mixed selection: hidden
+  by any of its kinds, default order, no pins), the kind's order, pins first, then the archive slices' one-ring rule
+  as before. It returns a `WheelArrangement` (items + pinned count); `WheelContent.pinned` → `WheelView.configure` →
+  `WheelLayout(sliceCount:pinned:)`. Two rings: the pinned slices are the inner ring, 3 to 8 of them (fewer pins: the
+  next slices fill up to 3; more than 8: the rest go first on the outer ring) and never more than 14 outside; no pins =
+  the first 6 as before. One ring: pins only go first. The click wheel's digits and arrows follow the same order. The
+  CLI (`tools`, `formats`, `matrix`) and folder rules don't use the filter: they list everything.
+- **"Use my most-used"** (`WheelSlicePrefs.usingMostUsed`, `WheelUsage`): a button, never automatic. Counts picks per
+  wheel, kind and slice from the history (`AppModel.wheelUsage`, nothing while the history is off): a batch counts
+  once however many files it had, folder-rule runs and cancelled runs don't count, failed ones do (a slice was picked).
+  The used slices go first, busiest first (ties in the current order); when the preview wheel has two rings, the top 6
+  are pinned too. Hidden slices stay hidden and don't count. Nothing used yet: unchanged, with a note.
+- **Tests** (`WheelConfigTests`, pure, a throwaway `UserDefaults(suiteName:)` per test, removed afterwards): store round
+  trip and JSON shape, unreadable/newer storage, the `hiddenFormats` migration, a new tool at the end and a hidden one
+  staying hidden, pins first, drag/★ in the list, `WheelLayout` pin geometry and hit-testing, the filter (per kind,
+  mixed selections), the photo tools wheel back to one ring after hiding 2, the per-kind catalogs, usage counts and
+  "most-used" from a fixture history.
+- **Snapshot:** `KONVERT_UI_SNAPSHOT` also draws `settings-wheel-*.png` (photo tools as shipped, photo tools with Read QR
+  and Text (OCR) hidden → one ring, PDF tools with 4 pinned, photo formats after "Use my most-used"), the matching
+  `wheel-*.png`, and `wheel-settings.txt` (slices per ring). Made-up settings; it never reads or writes the real ones.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

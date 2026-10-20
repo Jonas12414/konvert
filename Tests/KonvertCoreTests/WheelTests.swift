@@ -204,18 +204,6 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         #expect(filter.visible(offered, for: [.png]) == [.jpg, .gif, .mp4])
     }
 
-    @Test func storageRoundTrips() {
-        var filter = WheelFilter()
-        filter.setHidden(true, .icns, for: .image)
-        filter.setHidden(true, .ico, for: .image)
-        filter.setHidden(true, .wav, for: .video)
-        #expect(filter.storage == ["image": ["icns", "ico"], "video": ["wav"]])
-        #expect(WheelFilter(storage: filter.storage) == filter)
-        #expect(WheelFilter(storage: ["nonsense": ["jpg"]]) == WheelFilter())
-        filter.setHidden(false, .wav, for: .video)
-        #expect(filter.storage == ["image": ["icns", "ico"]])
-    }
-
     @Test func draggedFilesSortIntoKinds() {
         #expect(WheelFilter.sourceKind(of: .png) == .image)
         #expect(WheelFilter.sourceKind(of: .heic) == .image)
@@ -263,25 +251,25 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
 
     @Test func settingsListsWhatTheWheelCanOffer() {
         let engine = ConversionEngine.shared
-        let images = engine.catalog(for: .image)
+        let images = engine.catalog(for: FormatKind.image)
         for format in [Format.jpg, .png, .heic, .gif, .pdf, .combinedPDF] {
             #expect(images.contains(format), "\(format)")
         }
         #expect(images == Format.all.filter(images.contains), "catalog order")
-        let documents = engine.catalog(for: .document)
+        let documents = engine.catalog(for: FormatKind.document)
         for format in [Format.pdf, .txt, .smallerPDF, .combinedPDF, .docx] {
             #expect(documents.contains(format), "\(format)")
         }
-        #expect(engine.catalog(for: .archive) == [.extract, .zip, .sevenZip, .tarGz, .tarXz])
-        #expect(engine.catalog(for: .data) == [.pdf, .csv, .xlsx, .json, .zip, .sevenZip, .tarGz])
+        #expect(engine.catalog(for: FormatKind.archive) == [.extract, .zip, .sevenZip, .tarGz, .tarXz])
+        #expect(engine.catalog(for: FormatKind.data) == [.pdf, .csv, .xlsx, .json, .zip, .sevenZip, .tarGz])
         #expect(documents.contains(.srt) && documents.contains(.vtt))
         if MediaConverter.available {
             let ffmpeg = FFmpegCapabilities.shared
             let video: [Format] = [.gif, .mp4] + (ffmpeg.sdrMP4 ? [.sdrMP4] : []) + [.mov] + (ffmpeg.webm ? [.webm] : [])
                 + (ffmpeg.h264 ? [.mkv] : []) + [.mp3, .m4a, .wav, .zip, .sevenZip, .tarGz]
-            #expect(engine.catalog(for: .video) == video)
+            #expect(engine.catalog(for: FormatKind.video) == video)
             #expect(images.contains(.avif) == ffmpeg.avif)
-            #expect(engine.catalog(for: .audio) == [.mp3, .m4a, .wav, .aiff, .flac, .zip, .sevenZip, .tarGz])
+            #expect(engine.catalog(for: FormatKind.audio) == [.mp3, .m4a, .wav, .aiff, .flac, .zip, .sevenZip, .tarGz])
         }
     }
 }

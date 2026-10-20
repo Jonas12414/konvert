@@ -10,7 +10,6 @@ enum Prefs {
     static let playSoundKey = "playSound"
     static let revealKey = "revealInFinder"
     static let modifierKey = "gestureModifier"
-    static let hiddenFormatsKey = "hiddenFormats"
     static let escapeCancelsKey = "escapeCancels"
     /// Ways in (Settings → Ways in), all on by default.
     static let gestureEnabledKey = "entryGesture"
@@ -46,10 +45,14 @@ enum Prefs {
         UserDefaults.standard.string(forKey: modifierKey).flatMap(GestureModifier.init(rawValue:)) ?? .shift
     }
 
-    static var wheelFilter: WheelFilter {
-        get { WheelFilter(storage: UserDefaults.standard.dictionary(forKey: hiddenFormatsKey) as? [String: [String]] ?? [:]) }
-        set { UserDefaults.standard.set(newValue.storage, forKey: hiddenFormatsKey) }
+    /// Settings → Wheel (T17t): order, hidden and pinned slices per kind of file, formats and tools wheel. Stored as
+    /// versioned JSON under `wheelConfig`; the pre-T17t `hiddenFormats` is taken over on first read.
+    static var wheelConfig: WheelConfig {
+        get { WheelConfig.load(from: .standard) }
+        set { newValue.save(to: .standard) }
     }
+
+    static var wheelFilter: WheelFilter { WheelFilter(config: wheelConfig) }
 
     /// Video targets (MP4/MOV/MKV re-encodes, SDR MP4) use the video quality, everything else the photo quality (AVIF
     /// too). WebM is VP9 at a fixed CRF 32.
@@ -87,30 +90,47 @@ extension ModifierKeys {
     }
 }
 
-extension FormatKind {
+extension WheelKind {
     /// Settings label for files of this kind being dragged.
     var draggedTitle: String {
         switch self {
         case .image: "Photos and images"
+        case .pdf: "PDFs"
         case .video: "Videos"
         case .audio: "Audio"
-        case .document: "Documents and PDFs"
+        case .document: "Documents (DOCX, RTF, TXT, MD, …)"
         case .archive: "Archives and folders"
         case .data: "Spreadsheets and data (CSV, JSON, XLSX)"
         }
     }
+
+    /// The file Settings → Wheel previews the wheel for.
+    var sampleTitle: String {
+        switch self {
+        case .image: "one JPG photo"
+        case .pdf: "one PDF"
+        case .video: "one MOV video"
+        case .audio: "one MP3"
+        case .document: "one DOCX"
+        case .archive: "one ZIP"
+        case .data: "one CSV"
+        }
+    }
 }
 
-/// Settings: General (everything before T17o) and Rules (folder rules).
+/// Settings: General (everything before T17o), Wheel (T17t: order, hide, pin per kind) and Rules (folder rules).
 struct SettingsView: View {
     /// Turning the history off also clears it (the app passes the model's `clearHistory`).
     var onHistoryOff: () -> Void = {}
     let rules: RulesController
+    let wheel: WheelSettingsModel
 
     var body: some View {
         TabView {
             GeneralSettingsView(onHistoryOff: onHistoryOff)
                 .tabItem { Label("General", systemImage: "gearshape") }
+            WheelSettingsView(model: wheel)
+                .tabItem { Label("Wheel", systemImage: "circle.circle") }
             RulesSettingsView(rules: rules)
                 .tabItem { Label("Rules", systemImage: "folder.badge.gearshape") }
         }
@@ -131,7 +151,6 @@ struct GeneralSettingsView: View {
     @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
     @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
     @AppStorage(Prefs.historyEnabledKey) private var historyEnabled = true
-    @State private var filter = Prefs.wheelFilter
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var libreOfficeInstalled = OfficeConverter.isInstalled
@@ -195,29 +214,13 @@ struct GeneralSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section("Wheel") {
-                Text("Untick a format to hide it from the wheel when you drag that kind of file.")
+                Text("Order, hide and pin the slices of each wheel in the Wheel tab.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                ForEach(WheelFilter.sourceKinds, id: \.self) { kind in
-                    let catalog = ConversionEngine.shared.catalog(for: kind)
-                    if !catalog.isEmpty {
-                        DisclosureGroup(disclosureTitle(kind, catalog)) {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 4),
-                                      alignment: .leading, spacing: 6) {
-                                ForEach(catalog) { format in
-                                    Toggle(format.name, isOn: shown(format, for: kind))
-                                        .toggleStyle(.checkbox)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
             }
         }
         .onAppear {
             libreOfficeInstalled = OfficeConverter.isInstalled
-            filter = Prefs.wheelFilter
         }
         .formStyle(.grouped)
         .frame(width: 480)
@@ -233,20 +236,6 @@ struct GeneralSettingsView: View {
                     .frame(width: 44, alignment: .trailing)
             }
         }
-    }
-
-    private func disclosureTitle(_ kind: FormatKind, _ catalog: [Format]) -> String {
-        let hidden = catalog.filter { filter.isHidden($0, for: kind) }.count
-        return hidden == 0 ? kind.draggedTitle : "\(kind.draggedTitle) (\(hidden) hidden)"
-    }
-
-    private func shown(_ format: Format, for kind: FormatKind) -> Binding<Bool> {
-        Binding(
-            get: { !filter.isHidden(format, for: kind) },
-            set: { shown in
-                filter.setHidden(!shown, format, for: kind)
-                Prefs.wheelFilter = filter
-            })
     }
 
     private func setOpenAtLogin(_ enabled: Bool) {
