@@ -254,7 +254,8 @@ public enum RuleActions {
 
     /// The tools Settings offers, in wheel order.
     public static func tools(registry: ToolRegistry = .shared) -> [any Tool] {
-        registry.tools.filter { !textOnlyTools.contains($0.id) && !$0.isInteractive }
+        // Slideshow (T17x) wants a hand-picked selection, not whatever lands in a folder.
+        registry.tools.filter { !textOnlyTools.contains($0.id) && !$0.isInteractive && $0.minimumSelection <= 1 }
     }
 
     /// T17s: rename the new files with a template (`FolderRule.renameTemplate`), in place.
@@ -272,6 +273,7 @@ public enum RuleActions {
             return excludedFormats.contains(format.id) ? "\(format.name) works on several files at once, not in a rule" : nil
         case .tool:
             guard let tool = registry.tool(id: action.id) else { return "Unknown tool \(action.id)" }
+            if tool.minimumSelection > 1 { return "\(tool.name) works on a selection you pick, not in a rule" }
             if tool.isInteractive { return "\(tool.name) asks for in and out points; it can't run in a rule" }
             return textOnlyTools.contains(action.id) ? "That tool only copies text; pick one that makes a file" : nil
         }

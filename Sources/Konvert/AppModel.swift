@@ -29,6 +29,7 @@ final class AppModel {
     @ObservationIgnored private let trimWindow = TrimWindowController()
     /// Rename… (T17s): one window at a time, for the whole selection.
     @ObservationIgnored private let renameWindow = RenameWindowController()
+    @ObservationIgnored private let slideshowWindow = SlideshowWindowController()
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
     /// Jobs a folder rule started: they don't take Esc from the app in front (nobody asked for them just now).
     @ObservationIgnored private var ruleJobs: Set<UUID> = []
@@ -312,6 +313,7 @@ final class AppModel {
     func run(_ tool: any Tool, on urls: [URL]) {
         guard !urls.isEmpty else { return }
         // Trim… and Rename… ask first: their window, then the export runs like any tool (toast, Undo, history).
+        if tool.id == SlideshowTool.toolID { return openSlideshow(urls) }
         if tool.isInteractive { return tool.opensForSelection ? openRename(urls) : openTrim(urls[0], tool: tool) }
         showWorking(Self.workingLabel(urls.count, tool))
         let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1 || tool.combinesSelection)
@@ -346,6 +348,28 @@ final class AppModel {
         let registry = registry
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: [url], options: options, maxParallel: 1)
+            self?.finish(result, action: .tool(tool), toolID: tool.id)
+        }
+    }
+
+    // MARK: Slideshow… (T17x)
+
+    private func openSlideshow(_ urls: [URL]) {
+        slideshowWindow.show(urls, spec: Prefs.slideshowSpec) { [weak self] spec in self?.makeSlideshow(urls, spec: spec) }
+        Log.convert.notice("slideshow window: \(urls.count) item(s)")
+    }
+
+    /// The window's Make Slideshow: one ffmpeg run as a job (toast progress, click or Esc cancels), one history entry,
+    /// Undo moves the show to the Trash.
+    private func makeSlideshow(_ urls: [URL], spec: SlideshowSpec) {
+        Prefs.slideshowSpec = spec
+        let tool = SlideshowTool(spec)
+        Log.convert.notice("slideshow: \(urls.count) item(s), \(spec.seconds) s, \(spec.transition.rawValue, privacy: .public), \(spec.size.rawValue, privacy: .public), \(spec.output.rawValue, privacy: .public)")
+        showWorking("Slideshow: \(urls.count) files into one \(spec.output.rawValue.uppercased())…")
+        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: true)
+        let registry = registry
+        startJob { [weak self] in
+            let result = await registry.runAll(tool, on: urls, options: options, maxParallel: 1)
             self?.finish(result, action: .tool(tool), toolID: tool.id)
         }
     }

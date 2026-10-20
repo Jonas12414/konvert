@@ -23,6 +23,10 @@ Scans → searchable PDF (T17v): ⇧⌥ on photos and/or PDFs → one `<first> (
 time for camera names), upright (EXIF, then Vision's text direction), cropped + straightened (document segmentation +
 perspective correction, Settings toggle, default on), A4 width JPEG 0.8, blank pages dropped, OCR text layer; toast
 "4 pages · 1 blank removed · searchable", one Undo. Also for one photo, in folder rules (one PDF per batch) and the CLI.
+Slideshow… (T17x): ⇧⌥ on two or more photos and/or MOV/MP4/M4V clips → a small window (order capture date/name, 2/3/5 s
+per photo, cut or 0.5 s crossfade, Ken Burns, 1080p/720p/square 1080, MP4 or GIF) → one `<first> (slideshow).mp4|.gif`
+(H.264 VideoToolbox 30 fps, or GIF palettegen 15 fps) as a job with progress, Cancel, history and one Undo. Not for one
+file, promised files or folder rules. Also `konvert-cli slideshow`.
 Settings → Wheel (T17t): per kind of file (PDFs separate from documents), the formats and the tools wheel can be
 reordered (drag), thinned out (untick) and pinned (★ = inner ring when there are two), with a live preview, "Reset to
 defaults" and "Use my most-used" (from the history, a button, never automatic). The CLI and folder rules list everything.
@@ -53,6 +57,7 @@ Scripts/make_dmg.sh [build/Konvert.app] [--no-layout] [--out-dir DIR]  # T17w: b
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli version --describe "$(git describe --tags --long --dirty --match 'v[0-9]*')" --count "$(git rev-list --count HEAD)" --fallback VERSION
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli licenses LICENSES [--check Vendor/Tools]   # notices as text; --check fails on an uncovered tool
 KONVERT_UI_SNAPSHOT=<dir> KONVERT_UI_SNAPSHOT_ONLY=release $(Scripts/swift.sh build --show-bin-path)/Konvert   # T17w: about*.png, whats-new*.png, about.txt only
+KONVERT_UI_SNAPSHOT=<dir> KONVERT_UI_SNAPSHOT_ONLY=slideshow $(Scripts/swift.sh build --show-bin-path)/Konvert # T17x: slideshow-*.png only
 Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format + tool, pass/skip/fail + timing
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tools <file>    # ⇧⌥ wheel ids; `tool <id> <file> --out <dir>` runs one
@@ -80,6 +85,8 @@ $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool remove-bla
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli tool scan-pdf IMG_*.jpg scan.pdf [--no-cleanup]   # T17v: all → one
 #   "<first> (scan).pdf" with its note ("3 pages · 1 blank removed · searchable"); --json = the child protocol
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli slideshow a.jpg b.heic c.mov [--seconds 3] [--size 1080p|720p|square] [--gif]
+#   [--crossfade] [--ken-burns] [--order date|name] [--out <dir>] [--json]   # T17x; `tool slideshow <files>` = the defaults
 KONVERT_SCAN_SAMPLES=<dir> Scripts/test.sh --filter writesScanSamplesWhenAsked   # T17v: Brief 1/2/3/10.jpg (letter,
 #   blank, upside down, photographed at an angle), camera/IMG_010x.jpg (EXIF times out of name order), Post.pdf
 #   The snapshot also draws 32-tools-4-photos-scan-pdf-armed.png, 33-tools-photo-scan-pdf-armed.png, toast-scan-pdf-undo.png.
@@ -289,6 +296,18 @@ them). See
   the snapshot). `ConversionOptions.scanCleanup` ← `Prefs.scanCleanup` (Settings → General → Output), `--no-cleanup`.
   The wheel's `drawLabel` breaks a label a second time when a half is still too wide ("Scans → / searchable / PDF").
   See docs/PLAN.md "Scans → searchable PDF (T17v)".
+- T17x Slideshow…, `FileTools/Slideshow.swift`: `SlideshowSpec` (order, seconds, transition cut/crossfade 0.5 s,
+  kenBurns, size 1080p/720p/square, output mp4/gif; Codable, the app remembers it in `Prefs.slideshowSpec`),
+  `SlideshowTool` (`slideshow`, "Slideshow…", ` (slideshow)`; `combinesSelection`, `isInteractive` + `opensForSelection`,
+  and the new `Tool.minimumSelection` = 2, which `tools(for:)`, `tools(forTypes:)`, `unavailableTools` and
+  `RuleActions` honour; runs its own `spec`, so the CLI and `registry.run` need no window), `SlideshowOrder` (EXIF
+  capture time when every file has one, else natural name order), `SlideshowRender` (photos drawn upright by
+  ImageIO/CoreGraphics onto a black frame of the output size (fitted; Ken Burns: 2× and filling) as JPEG; clips scaled
+  + letterboxed by ffmpeg; one ffmpeg run: `-loop 1 -t` per photo or `zoompan` (Ken Burns, alternating in/out, 1.0 ↔
+  1.12), then `concat` or an `xfade` chain, then `h264_videotoolbox` at 0.08 bpp or `palettegen`/`paletteuse`; length
+  = Σ seconds − fades; frames are the first 10 % of the progress). App: `SlideshowWindow.swift` (`SlideshowSession`,
+  `SlideshowWindowController`, `SlideshowView`), `AppModel.openSlideshow`/`makeSlideshow` (a job like any tool: toast
+  progress, cancel, history, Undo; Retry reopens the window). See docs/PLAN.md "Slideshow (T17x)".
 - T17w release kit. Core `Release/`: `ReleaseVersion` (`parseDescribe` reads `git describe --tags --long --dirty` from
   the right, `marketingVersion(fromTag:)` = 1–3 integers, `resolve(describe:commitCount:fallbackFile:)` tag → else the
   `VERSION` file → else 0.0.0, build = commit count; `shellAssignments` for `eval` in `package_app.sh` via `konvert-cli
@@ -315,6 +334,8 @@ them). See
   T17q's `PDFPageToolTests` hang off the serialized `ToolRegistryTests` (`extension ToolRegistryTests`).
   T17s's `RenameTests` is its own `.serialized` suite: it renames files on disk but never encodes media.
   T17v's `ScanPDFTests` hang off the serialized `OCRTests` (`extension OCRTests`): Vision recognition is the heavy part.
+  T17x's `SlideshowRenderTests` hang off the serialized `MediaToolTests` (`extension MediaToolTests`); the pure rules
+  (`SlideshowRuleTests`) run in parallel.
 - Rename (T17s) never overwrites and never deletes: `FileManager.moveItem` within the file's folder only, through
   `RenameBatch`; Undo renames back, it doesn't use the Trash.
 - No test races a wall clock (T17r): a loaded Mac misses any budget now and then, and the red runs hid real failures.
