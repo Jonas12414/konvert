@@ -232,6 +232,7 @@ struct GeneralSettingsView: View {
                 HStack {
                     Button("How to use Konvert…") { HelpWindows.shared.showCheatSheet() }
                     Button("Show Welcome Again…") { HelpWindows.shared.showWelcome() }
+                    Button("About Konvert") { HelpWindows.shared.showAbout() }
                 }
             }
         }

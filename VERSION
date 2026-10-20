@@ -1,0 +1,2 @@
+# Marketing version used when no v<x.y.z> tag is reachable (git describe). Tags win; see Scripts/package_app.sh.
+0.2.0
