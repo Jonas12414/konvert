@@ -183,15 +183,16 @@ extension ToolRegistryTests {
             let pdf = try PDFToolFixture.pdf(numbered(2), name: "Brief", in: dir)
             let ids = registry.tools(for: [pdf]).map(\.id)
             #expect(ids == ["compress", "split-pages", "rotate-right", "rotate-180", "remove-blank", "reverse-pages",
-                            "extract-images", "strip-metadata", "trim", "read-qr", "ocr-copy", "ocr-txt", "ocr-pdf"])
-            // 13 slices: the page chores on the inner ring of six, the rest outside.
+                            "extract-images", "strip-metadata", "trim", "read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "rename"])
+            // 14 slices (Rename… since T17s): the page chores on the inner ring of six, the rest outside.
             let layout = WheelLayout(sliceCount: ids.count)
             #expect(layout.rings.count == 2 && layout.rings[0].slices == 0..<6)
             // Photos don't get any of them (their wheel keeps one ring).
             let photo = try Fixture.image(.jpg, name: "photo", in: dir)
             #expect(Set(registry.tools(for: [photo]).map(\.id)).isDisjoint(with: ["split-pages", "rotate-180", "remove-blank",
                                                                                   "reverse-pages", "extract-images"]))
-            #expect(registry.tools(forTypes: [.pdf]).map(\.id) == ids)
+            // A promised PDF: the same without Rename… (it opens a window).
+            #expect(registry.tools(forTypes: [.pdf]).map(\.id) == ids.filter { $0 != "rename" })
         }
 
         @Test func pageNumbersArePaddedToThePageCount() {

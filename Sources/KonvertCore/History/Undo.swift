@@ -36,6 +36,8 @@ public struct UndoReport: Sendable, Equatable {
     /// Originals put back: those of in-place tools (their changed versions are in the Trash) and those a folder rule
     /// had moved to the Trash (T17o).
     public var restored: [URL] = []
+    /// Files Rename… renamed that have their old names again (T17s), under those.
+    public var renamedBack: [URL] = []
     /// Files left alone because they aren't what Konvert made any more.
     public var skipped: [Skip] = []
     public var failed: [String] = []
@@ -47,7 +49,9 @@ public struct UndoReport: Sendable, Equatable {
     public init() {}
 
     /// Everything that was to undo is undone.
-    public var isClean: Bool { skipped.isEmpty && failed.isEmpty && !(trashed.isEmpty && restored.isEmpty) }
+    public var isClean: Bool {
+        skipped.isEmpty && failed.isEmpty && !(trashed.isEmpty && restored.isEmpty && renamedBack.isEmpty)
+    }
 
     /// "Moved 40 files to the Trash", "Moved 39 files to the Trash · left alone: IMG_2041.jpg (changed since)".
     public var toast: String {
@@ -60,6 +64,10 @@ public struct UndoReport: Sendable, Equatable {
         if !restored.isEmpty {
             let what = restored.count == 1 ? restored[0].lastPathComponent : "\(restored.count) originals"
             done.append(done.isEmpty ? "Restored \(what)" : "restored \(what)")
+        }
+        if !renamedBack.isEmpty {
+            let what = renamedBack.count == 1 ? renamedBack[0].lastPathComponent : "\(renamedBack.count) files"
+            done.append(done.isEmpty ? "Renamed \(what) back" : "renamed \(what) back")
         }
         var parts = done.isEmpty ? [] : [done.joined(separator: ", ")]
         parts += failed.prefix(1)
@@ -158,6 +166,30 @@ public enum HistoryUndo {
                         report.failed.append("Couldn't put back \(original.lastPathComponent): \(error.localizedDescription)")
                     }
                 }
+            }
+        }
+        // Renamed files get their old names back (T17s), all of an entry's at once (swaps and chains included), while
+        // they're still the files Konvert renamed and their old names are free.
+        for entry in pending where !entry.renamed.isEmpty {
+            var moves: [RenameMove] = []
+            for renamed in entry.renamed {
+                let current = URL(fileURLWithPath: renamed.to)
+                if let reason = renamed.file.mismatch(at: current) {
+                    report.skipped.append(.init(name: current.lastPathComponent, reason: reason))
+                } else {
+                    moves.append(RenameMove(from: current, to: URL(fileURLWithPath: renamed.from)))
+                }
+            }
+            let outcome = RenameBatch.apply(moves, stopOnBlocked: false)
+            for move in outcome.blocked {
+                report.skipped.append(.init(name: move.from.lastPathComponent,
+                                            reason: "not renamed back: “\(move.to.lastPathComponent)” is taken"))
+            }
+            if let error = outcome.error {
+                failedEntries.insert(entry.id)
+                report.failed.append(error)
+            } else {
+                report.renamedBack += outcome.done.map(\.move.to)
             }
         }
         // A skipped file stays skipped on a second try, so its entry counts as undone; a failure may be retried.

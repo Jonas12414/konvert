@@ -53,6 +53,11 @@ public protocol Tool: Sendable {
     /// Opens a window before it runs (Trim…: in/out points): the app asks first, then runs it with what was chosen in
     /// `ConversionOptions`. Offered for one file at a time and never for promised files or folder rules. Default false.
     var isInteractive: Bool { get }
+    /// An interactive tool with one window for the whole selection (Rename…), rather than one file at a time (Trim…).
+    /// Default false.
+    var opensForSelection: Bool { get }
+    /// Offered for any file or folder, whatever its type (Rename…). Default false: images, PDFs, video, audio.
+    var takesAnyFile: Bool { get }
     /// Writes the result into `request.workDirectory` and returns it, or returns text.
     /// Throws `ConversionError.nothingToGain` when the result would be pointless (no smaller, already that size).
     func run(_ request: ToolRequest) async throws -> ToolOutcome
@@ -64,6 +69,8 @@ public extension Tool {
     }
 
     var isInteractive: Bool { false }
+    var opensForSelection: Bool { false }
+    var takesAnyFile: Bool { false }
 }
 
 public final class ToolRegistry: Sendable {
@@ -83,6 +90,8 @@ public final class ToolRegistry: Sendable {
         MediaTrimTool(), SpeedTool(0.5), SpeedTool(1.5), SpeedTool(2),
         ReadQRTool(),
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
+        // T17s: any selection, last on the wheel.
+        RenameTool(),
     ])
 
     public let tools: [any Tool]
@@ -97,10 +106,13 @@ public final class ToolRegistry: Sendable {
         tools.first { $0.id == id.lowercased() }
     }
 
-    /// Tools that apply to every file in the selection, in wheel order. A tool with a window (Trim…) only for one file.
+    /// Tools that apply to every file in the selection, in wheel order. A tool with a window (Trim…) only for one file,
+    /// unless its window takes the whole selection (Rename…).
     public func tools(for urls: [URL]) -> [any Tool] {
         guard !urls.isEmpty else { return [] }
-        return tools.filter { tool in (!tool.isInteractive || urls.count == 1) && urls.allSatisfy(tool.applies(to:)) }
+        return tools.filter { tool in
+            (!tool.isInteractive || tool.opensForSelection || urls.count == 1) && urls.allSatisfy(tool.applies(to:))
+        }
     }
 
     /// Tools from `tools(for: urls)` that some file can't take, by id, with the reason for the greyed-out slice.
@@ -129,7 +141,7 @@ public final class ToolRegistry: Sendable {
                     into directory: URL? = nil) async throws -> ToolOutcome {
         // By type only: size checks (a 2048 px tool on a smaller photo, which a promised file can't be checked for
         // in advance) are the tool's to report as "nothing to gain".
-        guard ToolInput.of(input).map(tool.applies(to:)) ?? false else {
+        guard tool.takesAnyFile || ToolInput.of(input).map(tool.applies(to:)) ?? false else {
             throw ConversionError.unsupported("\(input.lastPathComponent) with \(tool.name)")
         }
         let work = try ConversionEngine.makeWorkDirectory()
