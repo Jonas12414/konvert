@@ -178,7 +178,8 @@ ships without module files here.
 ## Rules
 - Every new conversion or tool: in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
 - Tests that encode video go in a `.serialized` suite: parallel ffmpeg runs starve the timing tests (promise
-  timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason. The archive and
+  timeouts, isolation kills) of CPU. A new media suite hangs off an existing serialized one (T17p's
+  `MediaToolTests.TrimAndSpeedTests`): as a suite of its own it broke `partialDeliveryConvertsWhatArrived` 3 runs of 3. Keep synchronous fixture generation cheap for the same reason. The archive and
   data suites are serialized too (dozens of tar/ditto/qlmanage/LibreOffice runs at once made
   `partialDeliveryConvertsWhatArrived` miss its 2 s). T17m's suites hang off one serialized `SmallerFilesTests` with the
   lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.
