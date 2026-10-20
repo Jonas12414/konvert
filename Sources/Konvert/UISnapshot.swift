@@ -8,6 +8,14 @@ import UniformTypeIdentifiers
 /// PNGs and quits, to check the drawing (two rings, greyed-out and armed slices, toast hints) without the gesture.
 @MainActor
 enum UISnapshot {
+    /// The ⇧ wheel's labels for one dragged file with this extension (nil = a folder), as the app builds them.
+    static func realWheel(_ fileExtension: String?) -> [String] {
+        let type = fileExtension.flatMap { UTType(filenameExtension: $0) } ?? .folder
+        let engine = ConversionEngine.shared
+        let formats = engine.formats(for: type) + engine.packFormats(forTypes: [type])
+        return WheelFilter().visible(formats, for: [type]).map(\.name)
+    }
+
     static func render(into folder: URL) {
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map(\.name)
@@ -24,6 +32,12 @@ enum UISnapshot {
             ("8-tools-pdf-searchable-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Searchable PDF"), nil),
             ("6-twenty-slices", images + ["JPEG 2000", "1 PDF", "DOCX", "RTF", "ODT", "TXT", "HTML", "MP4", "MOV", "CSV"],
              "3 files", [:], 13, nil),
+            // T17k, from the real engine and the default wheel filter: an archive, a CSV, a folder, and a photo whose
+            // ten formats leave no room for the archive slices.
+            ("9-zip-extract-armed", realWheel("zip"), "1 file", [:], 0, nil),
+            ("10-csv-xlsx-armed", realWheel("csv"), "1 file", [:], 0, nil),
+            ("11-folder-zip-armed", realWheel(nil), "1 file", [:], 0, nil),
+            ("12-photo-one-ring", realWheel("jpg"), "1 file", [:], nil, nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {

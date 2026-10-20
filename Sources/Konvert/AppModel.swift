@@ -58,7 +58,8 @@ final class AppModel {
             self?.toolWheel(self?.registry.tools(for: urls) ?? [], count: urls.count, probing: urls)
         }
         let content = mode == .tools ? tools()
-            : formatWheel(engine.formats(for: urls), types: types, count: urls.count, probing: urls)
+            : formatWheel(engine.formats(for: urls) + engine.packFormats(for: urls), types: types, count: urls.count,
+                          probing: urls)
         Log.drag.notice("\(mode.rawValue, privacy: .public) wheel: \(content?.labels.joined(separator: " | ") ?? "(none)", privacy: .public)")
         guard let content else { return }
         wheel.show(content, at: point, upgrade: mode == .tools ? nil : tools)
@@ -199,11 +200,12 @@ final class AppModel {
 
     func convert(_ urls: [URL], to format: Format) {
         let engine = engine
-        let pending = urls.filter { !engine.isAlready($0, format) }
+        let pending = engine.inputs(urls, toConvertTo: format)
         guard !pending.isEmpty else { return }
-        showWorking(Self.workingLabel(pending.count, format))
+        let packing = engine.packsTogether(pending, as: format)
+        showWorking(packing ? "Packing \(pending.count) items into one \(format.name)…" : Self.workingLabel(pending.count, format))
         let options = conversionOptions(quality: Prefs.quality(for: format),
-                                        reportingProgress: pending.count == 1 || format == .combinedPDF)
+                                        reportingProgress: pending.count == 1 || format == .combinedPDF || packing)
         startJob { [weak self] in
             let result = await engine.convertAll(pending, to: format, options: options, maxParallel: Self.maxParallel)
             self?.finish(result, label: format.name)
@@ -222,8 +224,9 @@ final class AppModel {
     }
 
     private nonisolated static func workingLabel(_ count: Int, _ format: Format) -> String {
-        format == .combinedPDF ? "Combining \(count) files into one PDF…"
-            : count == 1 ? "Converting to \(format.name)…" : "Converting \(count) files to \(format.name)…"
+        if format == .combinedPDF { return "Combining \(count) files into one PDF…" }
+        if format == .extract { return count == 1 ? "Extracting…" : "Extracting \(count) archives…" }
+        return count == 1 ? "Converting to \(format.name)…" : "Converting \(count) files to \(format.name)…"
     }
 
     private nonisolated static func workingLabel(_ count: Int, _ tool: any Tool) -> String {

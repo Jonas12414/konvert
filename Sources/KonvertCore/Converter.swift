@@ -56,6 +56,8 @@ public enum ConversionError: LocalizedError, Sendable {
     case isolatedFailure(file: String, reason: String)
     /// An error message produced by the child process, passed through verbatim.
     case reported(String)
+    /// An archive that tried to write outside its folder or to expand past the cap: nothing was extracted.
+    case unsafeArchive(file: String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -69,6 +71,7 @@ public enum ConversionError: LocalizedError, Sendable {
         case .crashed(let tool, let signal): "\(tool) crashed (signal \(signal))"
         case .reported(let message): message
         case .isolatedFailure(let file, let reason): "Couldn't convert \(file) (\(reason))"
+        case .unsafeArchive(let file, let reason): "Didn't extract \(file): \(reason)"
         }
     }
 }

@@ -51,7 +51,8 @@ private let libreOfficeInstalled = OfficeConverter.isInstalled
 
     @Test(.enabled(if: libreOfficeInstalled)) func offersSlicesWhenInstalled() {
         #expect(engine.formats(for: UTTypeFor("pptx")) == [.pdf, .png])
-        #expect(engine.formats(for: UTTypeFor("xlsx")) == [.pdf, .csv])
+        // CSV/JSON come from our own XLSX reader (every sheet), PDF from LibreOffice.
+        #expect(engine.formats(for: UTTypeFor("xlsx")) == [.csv, .json, .pdf])
     }
 
     @Test(.enabled(if: libreOfficeInstalled)) func pptxToPDFHasOnePagePerSlide() async throws {

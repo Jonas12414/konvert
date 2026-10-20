@@ -225,6 +225,40 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         #expect(WheelFilter.sourceKind(of: .pdf) == .document)
         #expect(WheelFilter.sourceKind(of: .plainText) == .document)
         #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "docx")!) == .document)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "srt")!) == .document)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "csv")!) == .data)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "xlsx")!) == .data)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "json")!) == .data)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "zip")!) == .archive)
+        #expect(WheelFilter.sourceKind(of: UTType(filenameExtension: "rar")!) == .archive)
+        #expect(WheelFilter.sourceKind(of: .folder) == .archive)
+    }
+
+    /// "→ ZIP / 7z / TAR.GZ" go to any file's wheel, after its own formats and only while it stays one ring.
+    @Test func archiveSlicesKeepOneRing() {
+        let engine = ConversionEngine.shared
+        let filter = WheelFilter()
+        func wheel(_ types: [UTType]) -> [Format] {
+            filter.visible(engine.formats(for: types[0]) + engine.packFormats(forTypes: types), for: types)
+        }
+        let csv = UTType(filenameExtension: "csv")!, zip = UTType(filenameExtension: "zip")!
+        #expect(wheel([csv]) == [.xlsx, .json, .pdf, .zip, .sevenZip, .tarGz])
+        #expect(wheel([.folder]) == [.zip, .sevenZip, .tarGz, .tarXz])
+        #expect(wheel([zip]) == [.extract, .sevenZip, .tarGz, .tarXz])
+        // A photo's ten formats fill the ring: no archive slices.
+        let photo = wheel([.jpeg])
+        #expect(photo.count <= WheelLayout.maxSingleRing)
+        #expect(photo.allSatisfy { !$0.isPack })
+        // Nine formats leave room for one.
+        let nine: [Format] = [.jpg, .png, .heic, .webp, .tiff, .gif, .bmp, .jp2, .ico]
+        #expect(filter.visible(nine + ArchiveConverter.packFormats, for: [.png]) == nine + [.zip])
+        // A mixed selection with nothing in common: one archive of everything.
+        #expect(filter.visible(ArchiveConverter.packFormats, for: [.pdf, zip]) == [.zip, .sevenZip, .tarGz])
+        // Hidden in Settings for that kind: gone.
+        var hidden = WheelFilter()
+        hidden.setHidden(true, .sevenZip, for: .data)
+        #expect(hidden.visible([.xlsx, .json, .pdf] + ArchiveConverter.packFormats, for: [csv]) == [.xlsx, .json, .pdf, .zip, .tarGz])
+        #expect(WheelLayout(sliceCount: wheel([csv]).count).rings.count == 1)
     }
 
     @Test func settingsListsWhatTheWheelCanOffer() {
@@ -238,10 +272,12 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         for format in [Format.pdf, .txt, .smallerPDF, .combinedPDF, .docx] {
             #expect(documents.contains(format), "\(format)")
         }
-        #expect(engine.catalog(for: .archive).isEmpty)
+        #expect(engine.catalog(for: .archive) == [.extract, .zip, .sevenZip, .tarGz, .tarXz])
+        #expect(engine.catalog(for: .data) == [.pdf, .csv, .xlsx, .json, .zip, .sevenZip, .tarGz])
+        #expect(documents.contains(.srt) && documents.contains(.vtt))
         if MediaConverter.available {
-            #expect(engine.catalog(for: .video) == [.gif, .mp4, .mov, .mp3, .m4a, .wav])
-            #expect(engine.catalog(for: .audio) == [.mp3, .m4a, .wav, .aiff, .flac])
+            #expect(engine.catalog(for: .video) == [.gif, .mp4, .mov, .mp3, .m4a, .wav, .zip, .sevenZip, .tarGz])
+            #expect(engine.catalog(for: .audio) == [.mp3, .m4a, .wav, .aiff, .flac, .zip, .sevenZip, .tarGz])
         }
     }
 }

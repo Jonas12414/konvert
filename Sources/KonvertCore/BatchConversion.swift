@@ -51,6 +51,12 @@ public extension ConversionEngine {
             catch let error where BatchResult.isCancellation(error) { return BatchResult(cancelled: inputs.count) }
             catch { return BatchResult(errors: [error.localizedDescription]) }
         }
+        if packsTogether(inputs, as: format) {
+            // Several files and folders → one archive (tar/ditto are child processes already).
+            do { return BatchResult(outputs: [try await pack(inputs, as: format, options: options, into: directory)]) }
+            catch let error where BatchResult.isCancellation(error) { return BatchResult(cancelled: inputs.count) }
+            catch { return BatchResult(errors: [error.localizedDescription]) }
+        }
 
         var result = BatchResult()
         await withTaskGroup(of: Result<URL, any Error>.self) { group in

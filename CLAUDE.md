@@ -1,6 +1,6 @@
 # Konvert
 
-Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files → format wheel → drop.
+Native macOS menu-bar file converter (Tangerine-class): hold ⇧ while dragging files or folders → format wheel → drop.
 Hold ⇧⌥ instead → tools wheel (compress, resize, rotate, strip metadata, read QR, OCR: copy text / text / searchable PDF).
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -14,6 +14,8 @@ Scripts/swift.sh build -c release --product konvert-cli
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli matrix <file>   # every offered format + tool, pass/skip/fail + timing
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tools <file>    # ⇧⌥ wheel ids; `tool <id> <file> --out <dir>` runs one
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli promised <file> --to jpg --out <dir>   # simulated Photos/Mail drop (or --tool <id>)
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli convert a.pdf Folder b.jpg --to zip   # several items → one Archive.zip
+$(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli convert x.rar --to extract          # also zip|7z|tar.gz|tar.xz between archives
 Scripts/matrix.sh [--per-type 3] [--timeout 60]   # real-file matrix from Spotlight samples → sprint outputs/t17/matrix.md
 log stream --predicate 'subsystem == "online.jonasjancke.konvert"'              # gesture/convert logs
 KONVERT_UI_SNAPSHOT=<dir> build/Konvert.app/Contents/MacOS/Konvert              # wheel + toast PNGs, no gesture needed
@@ -35,8 +37,17 @@ ships without module files here.
   smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout; `KONVERT_SOFFICE=/missing` pretends it isn't installed), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables),
   `MediaProbeCache` (has audio/video via ffprobe, cached per file version; greys out slices), `FileSize`.
+  T17k, nothing installed: `Converters/ArchiveConverter` (extract ZIP/7z/TAR(.gz/.bz2/.xz)/RAR via `/usr/bin/tar`; pack
+  files/folders into ZIP via `/usr/bin/ditto`, 7z/TAR.GZ/TAR.XZ via tar; archive ↔ archive = guarded extract + pack;
+  `ConversionEngine.packFormats/pack/packsTogether`: any selection that isn't only archives → one archive),
+  `Converters/SafeExtraction` (bsdtar only re-encodes the archive as a pax stream on stdout, `TarStreamWriter` writes
+  every file: traversal, absolute-path, symlink-escape and expansion guards, see docs/PLAN.md "Archives and data notes"),
+  `Converters/DataConverter` (CSV/TSV ↔ JSON ↔ XLSX through `Data/`: `CSV` + `Table`, `JSONTable` (ordered, numbers kept
+  as written), `XLSX` (own OOXML writer/reader), `Zip` (deflate via Compression, CRC-32, for XLSX only)),
+  `Converters/SubtitleConverter` (SRT ↔ VTT).
 - `Wheel/`: UI-free wheel logic, unit-tested: `WheelLayout` (one or two rings, hit-testing), `SliceArming` (dwell before
-  a slice is the drop target), `GestureModifier` (⇧ or ⇧⌃, + ⌥ = tools), `WheelFilter` (formats hidden per kind).
+  a slice is the drop target), `GestureModifier` (⇧ or ⇧⌃, + ⌥ = tools), `WheelFilter` (formats hidden per kind; the
+  archive slices ZIP/7z/TAR.GZ only while the wheel stays one ring, TAR.XZ only for folders and archives).
 - `Tool.swift` + `FileTools/`: the ⇧⌥ tools. `Tool` protocol (`applies(to: ToolInput)` by type, so promised files get
   tools too; `run` → file or text), `ToolRegistry` (wheel order, `run` places `<name><nameSuffix>.<ext>` without
   overwriting, `runIsolated` puts PDFs in the `konvert-cli tool --json` child, `runAll` batches; "nothing to gain"
@@ -62,7 +73,13 @@ ships without module files here.
 ## Rules
 - Every new conversion or tool: in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
 - Tests that encode video go in a `.serialized` suite: parallel ffmpeg runs starve the timing tests (promise
-  timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason.
+  timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason. The archive and
+  data suites are serialized too (dozens of tar/ditto/qlmanage/LibreOffice runs at once made
+  `partialDeliveryConvertsWhatArrived` miss its 2 s).
 - Swift 6 strict concurrency. App classes are explicitly `@MainActor`, Core is nonisolated and Sendable.
 - Never overwrite user files. Output goes next to the original unless a directory is passed.
 - Never name or style it like Tangerine.
+- Archives: never let bsdtar or ditto extract onto disk directly; everything goes through `SafeExtraction`. No `rm` in
+  code paths: scratch lives in the engine's work folder, which the engine deletes (temp-then-move).
+- No installs and no network: archives and data use only what macOS ships (`/usr/bin/tar`, `/usr/bin/ditto`,
+  Foundation, Compression). LibreOffice stays optional (XLSX → PDF only).
