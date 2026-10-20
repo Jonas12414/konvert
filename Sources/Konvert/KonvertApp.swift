@@ -12,7 +12,7 @@ struct KonvertApp: App {
             Image(systemName: "arrow.triangle.2.circlepath.circle")
         }
         Settings {
-            SettingsView()
+            SettingsView(onHistoryOff: { [model = appDelegate.model] in model.clearHistory() })
         }
     }
 }
@@ -49,6 +49,7 @@ struct MenuContent: View {
     @AppStorage(Prefs.gestureEnabledKey) private var gestureEnabled = true
     @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
     @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
+    @AppStorage(Prefs.historyEnabledKey) private var historyEnabled = true
 
     private var gesture: GestureModifier { GestureModifier(rawValue: modifier) ?? .shift }
 
@@ -68,13 +69,22 @@ struct MenuContent: View {
             Button("Cancel running conversion") { model.cancelAll() }
         }
         Divider()
-        if !model.recent.isEmpty {
-            Section("Recent") {
-                ForEach(model.recent.prefix(8)) { item in
-                    Button(item.title) {
-                        NSWorkspace.shared.activateFileViewerSelecting([item.output])
+        if historyEnabled, !model.runs.isEmpty {
+            // "IMG_2041.HEIC → JPG · 2 min ago" ▸ Reveal in Finder / Undo / Retry (failed runs show their error).
+            Menu(RecentMenu.title) {
+                ForEach(model.runs.prefix(RecentMenu.maxRuns)) { run in
+                    Menu(run.menuTitle(now: model.clock)) {
+                        if let detail = RecentMenu.detail(for: run) {
+                            Text(detail)
+                        }
+                        ForEach(RecentMenu.actions(for: run), id: \.self) { action in
+                            Button(action.rawValue) { model.perform(action, on: run) }
+                                .disabled(!RecentMenu.isEnabled(action, for: run))
+                        }
                     }
                 }
+                Divider()
+                Button(RecentMenu.clear) { model.clearHistory() }
             }
             Divider()
         }

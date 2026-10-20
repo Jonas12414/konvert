@@ -45,6 +45,7 @@ Rules:
 | 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). Open: manual crop, speed | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
+| 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
 
 Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about an hour a day.
 
@@ -319,6 +320,46 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
   7.6 s (SSIM 0.981), → MKV 0.16 s (copy); 10 s 1080p HLG HEVC 18.3 MB → SDR MP4 8.4 MB in 3.2 s; 12 MP landscape JPEG
   2.06 MB → AVIF 78 KB in 0.54 s (SSIM 0.968; HEIC 503 KB, WebP 240 KB); 3 s GIF 472 → 182 KB animated AVIF;
   trim 1200 × 1600 page → 900 × 1100 in 36 ms, A4 PDF CropBox in 0.06–0.4 s. Full table in the PR.
+
+## History and Undo (T17n)
+- **Why:** a wrong slice, or 40 photos converted to the wrong format, meant cleaning up in Finder by hand. Every run is now
+  logged and reversible.
+- **What is logged:** `BatchResult.items` gives each input's outcome (`convertAll`, `runAll`, `PromisedDrop` fill it; "1 PDF"
+  and packing are one item for all inputs). `HistoryEntry.make` turns each item into an entry: id, time, batch (one drop),
+  action (format or tool id + name), inputs, outputs with their `FileIdentity` (size; device + inode; content mtime in
+  ns; a folder output counts its files' bytes and newest mtime), result ok/failed/cancelled (a "nothing to gain" skip is ok
+  with its message), place ("Downloads"), promised (the inputs were temp copies). Identities are read off the main thread
+  right after the run; text results (Read QR, Copy text) log no text.
+- **The file:** `~/Library/Application Support/Konvert/history.jsonl`, 0600, only ever appended to: `{"type":"run",
+  "entry":{…}}` per entry, `{"type":"undone","ids":[…],"time":…}` per Undo. Past 2 × 200 lines or 2 MB it's rotated:
+  rewritten (temp file + `rename`) with the newest 200 entries, at most 1 MB, undo marks folded in. A line that doesn't
+  parse (a write cut short) is skipped and the next write starts a new line. Only the app writes it (`HistoryLog` actor);
+  `KONVERT_HISTORY_FILE` points a dev run elsewhere. Nothing is uploaded. Settings → History off = no logging, the file is
+  emptied, Recent hidden (the toast's Undo still works from memory).
+- **Undo** (`HistoryUndo.undo`): for each entry of the batch that isn't undone, every output whose `FileIdentity` still
+  matches goes to the Trash in one `NSWorkspace.recycle` call (behind `TrashCan`; tests use a folder). A missing output is
+  "moved or deleted since", a different one "changed since" (edited, even at the same size: the mtime; replaced by an
+  atomic save: the inode); both are skipped and the toast names the first ("Moved 39 files to the Trash · left alone:
+  IMG_2041.jpg (changed since)"). Never deletes. Entries are marked undone unless a move failed (then Undo can be tried
+  again); "Already undone" afterwards.
+- **In-place tools:** none exist. Rotate and Strip metadata write "(rotated)" / "(no metadata)" copies; every tool goes
+  through `OutputNaming.place`. The path is ready and tested anyway: such a tool would copy the original into
+  `PreImageStore` (`$TMPDIR/Konvert-preimages`, 0700, an APFS clone, emptied at app start) and report it in
+  `BatchItem.replaced`; Undo then moves the changed file to the Trash and puts the copy back, unless the file changed
+  again or the copy is gone (after a restart).
+- **Toast:** a run that made files (done, partly failed, cancelled with some done) shows an **Undo ⌘Z** button and stays
+  6 s. `ToastView` reports the button's frame (a preference), `ToastClickView` sends a click inside it to Undo, anywhere
+  else to Reveal in Finder (checked headless in the snapshot's `toast-clicks.txt`). **⌘Z** is a Carbon hot key like Esc
+  (no Accessibility), registered only while that toast is up, so it takes ⌘Z from the front app for those seconds. Its key
+  is the one that types "z" in the current layout (`UCKeyTranslate`; key 16 on a German keyboard, not ANSI Z's 6). One
+  Carbon handler (`HotKeys`) tells Esc and ⌘Z apart by id.
+- **Recent submenu:** the last 10 runs (batches), newest first: "IMG_2041.HEIC → JPG · 2 min ago", "40 files → JPG",
+  "Compress: shot.png", with "failed" / "1 of 4 failed" / "cancelled" / "undone" / "nothing to gain" before the time
+  (refreshed every 30 s). Each opens Reveal in Finder (the outputs, else the inputs), Undo (while something is undoable),
+  and for failed or cancelled runs the error and Retry (the same format or tool on those inputs if they still exist; not
+  for promised files, whose copies are gone). Clear history at the bottom. The old in-memory list of outputs is gone.
+- **Not done:** Undo for text results (nothing to undo), Redo, a history window or search, undo across a volume that has
+  no Trash (NSWorkspace then reports the error in the toast).
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

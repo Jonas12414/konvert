@@ -95,11 +95,14 @@ public final class PromisedDrop: Sendable {
                     continue
                 }
                 do {
-                    result.outputs.append(try OutputNaming.place(file, in: destination,
-                                                                 baseName: file.deletingPathExtension().lastPathComponent,
-                                                                 fileExtension: file.pathExtension))
+                    let placed = try OutputNaming.place(file, in: destination,
+                                                        baseName: file.deletingPathExtension().lastPathComponent,
+                                                        fileExtension: file.pathExtension)
+                    result.outputs.append(placed)
+                    result.items.append(BatchItem(inputs: [file], outputs: [placed], status: .ok))
                 } catch {
                     result.errors.append(error.localizedDescription)
+                    result.items.append(BatchItem(inputs: [file], status: .failed(error.localizedDescription)))
                 }
             }
             result.append(await engine.convertAll(pending, to: format, options: options, into: destination,
@@ -132,8 +135,12 @@ public final class PromisedDrop: Sendable {
     ) async -> BatchResult {
         defer { discard() }
         let received = await collect(timeout: timeout)
-        guard !Task.isCancelled else { return BatchResult(cancelled: promisedCount) }
-        var result = BatchResult(errors: received.errors)
+        guard !Task.isCancelled else {
+            return BatchResult(cancelled: promisedCount, items: [BatchItem(inputs: [], status: .cancelled)])
+        }
+        // Files that never arrived have no input to name.
+        var result = BatchResult(errors: received.errors,
+                                 items: received.errors.map { BatchItem(inputs: [], status: .failed($0)) })
         guard !received.files.isEmpty else { return result }
         await onReceived?(received.files.count)
 
@@ -141,6 +148,7 @@ public final class PromisedDrop: Sendable {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         } catch {
             result.errors.append(error.localizedDescription)
+            result.items.append(BatchItem(inputs: received.files, status: .failed(error.localizedDescription)))
             return result
         }
         result.append(await process(received.files))
