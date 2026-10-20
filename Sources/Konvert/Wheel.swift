@@ -14,12 +14,20 @@ struct WheelContent {
     var probe: (@Sendable () async -> [Int: String])?
 }
 
-/// Shows the wheel centred on the cursor and hides it when the drag ends.
+/// Borderless panels can't become key by default. Click mode needs the keys (arrows, Return, digits, Esc); the panel
+/// is non-activating, so it takes them without activating Konvert and Finder stays the app in front.
+final class WheelPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// Shows the wheel. Drag mode (the ⇧ gesture): centred on the cursor, hidden when the drag ends. Click mode (a Finder
+/// service, a drop on the menu-bar icon): stays up until a slice is picked by click or key, or Esc / a click in the
+/// hole or anywhere outside the wheel closes it.
 @MainActor
 final class WheelController {
     private lazy var view = WheelView(frame: .zero)
     private lazy var panel: NSPanel = {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = WheelPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -36,6 +44,10 @@ final class WheelController {
     /// Bumped whenever the slices change, so a late probe answer can't grey out another wheel's slices.
     private var generation = 0
     private var probeTask: Task<Void, Never>?
+    /// Click mode: the files a pick converts, nil in drag mode.
+    private var pickingFiles: [URL]?
+    /// Click mode: a click anywhere but the wheel closes it.
+    private var clickMonitors: [Any] = []
     /// A drop on a slice that hadn't armed yet (released within the dwell): nothing happens, so say why.
     var onIgnoredDrop: (() -> Void)? {
         get { view.onIgnoredDrop }
@@ -45,17 +57,35 @@ final class WheelController {
     /// - Parameter upgrade: switches to the tools wheel once ⌥ goes down during the drag. One way only:
     ///   letting go of the keys before the drop must not swap the slices under the cursor.
     func show(_ content: WheelContent, at point: NSPoint, upgrade: (() -> WheelContent?)? = nil) {
+        if isPicking { hide() } // a gesture drag takes over from an open click wheel
         configure(content)
         self.upgrade = upgrade
         place(centeredAt: point)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
-            panel.animator().alphaValue = 1
-        }
+        fadeIn()
         watchForRelease()
     }
+
+    /// Click mode, for files that are already chosen (a Finder service, a drop on the menu-bar icon): the wheel is
+    /// picked by mouse move + click or by the keyboard (`WheelPicker`), and a pick converts `files`.
+    func showForPicking(_ content: WheelContent, files: [URL], at point: NSPoint) {
+        hide()
+        pickingFiles = files
+        configure(content, interaction: .click(files))
+        place(centeredAt: point, inside: \.visibleFrame)
+        panel.alphaValue = 0
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(view)
+        fadeIn()
+        watchForOutsideClicks()
+        // Esc as a hot key as well, for when the panel couldn't take the keys.
+        EscapeKey.shared.register(for: .wheel)
+        Log.drag.notice("click wheel for \(files.count) file(s), key: \(self.panel.isKeyWindow, privacy: .public)")
+    }
+
+    /// The click wheel is up.
+    var isPicking: Bool { pickingFiles != nil }
 
     func hide() {
         releaseTimer?.invalidate()
@@ -63,28 +93,42 @@ final class WheelController {
         upgrade = nil
         probeTask?.cancel()
         generation += 1
+        if pickingFiles != nil {
+            pickingFiles = nil
+            for monitor in clickMonitors { NSEvent.removeMonitor(monitor) }
+            clickMonitors = []
+            EscapeKey.shared.unregister(for: .wheel)
+        }
         panel.orderOut(nil)
     }
 
+    private func fadeIn() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 1
+        }
+    }
+
     /// The view is the drawn wheel plus a margin that still counts as a hit. Near a screen edge the drawn wheel is
-    /// kept on screen; the margin may hang over the edge.
-    private func place(centeredAt point: NSPoint) {
+    /// kept on screen (the margin may hang over the edge); click mode also keeps it below the menu bar and above
+    /// the Dock, so a wheel opened from the menu-bar icon hangs just below it.
+    private func place(centeredAt point: NSPoint, inside area: KeyPath<NSScreen, NSRect> = \.frame) {
         let side = view.layout.diameter
         let radius = view.layout.outerRadius
         var center = point
-        if let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) {
-            let frame = screen.frame
+        if let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? NSScreen.main {
+            let frame = screen[keyPath: area]
             center.x = min(max(center.x, frame.minX + radius), frame.maxX - radius)
             center.y = min(max(center.y, frame.minY + radius), frame.maxY - radius)
         }
         panel.setFrame(NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side), display: true)
     }
 
-    private func configure(_ content: WheelContent) {
+    private func configure(_ content: WheelContent, interaction: WheelInteraction = .drag) {
         generation += 1
         let token = generation
         let oldSide = view.layout.diameter
-        view.configure(labels: content.labels, caption: content.caption)
+        view.configure(labels: content.labels, caption: content.caption, clickMode: interaction.isClick)
         if panel.isVisible, view.layout.diameter != oldSide {
             place(centeredAt: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
         }
@@ -95,6 +139,17 @@ final class WheelController {
         view.onPromiseDrop = { [weak self] index, receivers in
             self?.hide()
             content.onPromiseDrop(index, receivers)
+        }
+        if case .click(let files) = interaction {
+            view.onPick = { [weak self] index in
+                Log.drag.notice("picked \(content.labels[index], privacy: .public)")
+                self?.hide()
+                content.onDrop(index, files)
+            }
+            view.onCancel = { [weak self] in
+                Log.drag.notice("click wheel closed")
+                self?.hide()
+            }
         }
         probeTask?.cancel()
         guard let probe = content.probe else { return }
@@ -117,6 +172,29 @@ final class WheelController {
         }
     }
 
+    /// Click mode: a click outside the wheel's panel, in another app (global monitor, no permission needed for mouse
+    /// events) or in one of Konvert's own windows such as the menu (local monitor), closes the wheel.
+    private func watchForOutsideClicks() {
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            self?.outsideClick()
+        }) {
+            clickMonitors.append(monitor)
+        }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            if let self, event.window !== self.panel { self.outsideClick() }
+            return event
+        }) {
+            clickMonitors.append(monitor)
+        }
+    }
+
+    private func outsideClick() {
+        guard isPicking else { return }
+        Log.drag.notice("click outside the wheel: closed")
+        hide()
+    }
+
     private func checkRelease() {
         if let upgrade, NSEvent.modifierFlags.contains(.option) {
             self.upgrade = nil
@@ -133,23 +211,49 @@ final class WheelController {
     }
 }
 
+/// How the wheel is driven: by the ⇧-drag gesture (a drop on a dwell-armed slice) or, for files that are already
+/// chosen (a Finder service, a drop on the menu-bar icon), by click and keyboard.
+enum WheelInteraction {
+    case drag
+    case click([URL])
+
+    var isClick: Bool {
+        if case .click = self { return true }
+        return false
+    }
+}
+
 /// One or two rings of slices (formats or tools) around a cancel hole; geometry from `WheelLayout`. The whole view
 /// is the drop target, so a drop a little outside the drawn wheel still counts. A slice only becomes the drop target
 /// once the cursor rested on it for a moment (`SliceArming`); greyed-out slices never do.
+/// Click mode (`WheelPicker`): the slice under the mouse is selected at once and a click picks it; arrows/Tab move
+/// the selection, Return picks it, 1–9 and 0 pick directly (the digits are drawn on the slices), Esc closes.
 final class WheelView: NSView {
     private(set) var layout = WheelLayout(sliceCount: 0)
 
     var onDrop: ((Int, [URL]) -> Void)?
     var onPromiseDrop: ((Int, [NSFilePromiseReceiver]) -> Void)?
     var onIgnoredDrop: (() -> Void)?
+    /// Click mode: a slice was picked / the wheel should close.
+    var onPick: ((Int) -> Void)?
+    var onCancel: (() -> Void)?
     private var labels: [String] = []
     private var caption = ""
     /// Greyed-out slices and why.
     private var unavailable: [Int: String] = [:]
     private var arming = SliceArming()
+    private(set) var clickMode = false
+    private var picker = WheelPicker(sliceCount: 0)
     /// The slice under the cursor, armed or not (for the centre text).
     private var hovered: Int?
     private var armTimer: Timer?
+    /// Click mode: mouse moves over the whole view.
+    private var mouseArea: NSTrackingArea?
+
+    /// Where a drop or Return goes now, drawn in the accent colour.
+    private var highlighted: Int? { clickMode ? picker.selected : arming.armed }
+    /// Drag mode: the slice waiting out its dwell, drawn lighter.
+    private var waiting: Int? { clickMode ? nil : arming.pending }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -158,12 +262,14 @@ final class WheelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("WheelView is code-only") }
 
-    func configure(labels: [String], caption: String) {
+    func configure(labels: [String], caption: String, clickMode: Bool = false) {
         self.labels = Array(labels.prefix(WheelLayout.maxSlices))
         self.caption = caption
+        self.clickMode = clickMode
         layout = WheelLayout(sliceCount: self.labels.count)
         unavailable = [:]
         arming.reset()
+        picker = WheelPicker(sliceCount: self.labels.count)
         hovered = nil
         armTimer?.invalidate()
         needsDisplay = true
@@ -171,7 +277,22 @@ final class WheelView: NSView {
 
     func setUnavailable(_ unavailable: [Int: String]) {
         self.unavailable = unavailable
-        updateHover(hovered) // disarms a slice that just got greyed out
+        picker.setUnavailable(Set(unavailable.keys))
+        if clickMode {
+            needsDisplay = true
+        } else {
+            updateHover(hovered) // disarms a slice that just got greyed out
+        }
+    }
+
+    /// For `UISnapshot`, click mode: the mouse on `slice` (nil: it hasn't moved), then `keys` typed.
+    func simulateClickMode(hovering slice: Int?, keys: [WheelPicker.Key] = []) {
+        if let slice {
+            hovered = slice
+            picker.hover(slice)
+        }
+        for key in keys { _ = picker.press(key) }
+        needsDisplay = true
     }
 
     /// For `UISnapshot`: the cursor rests on `slice` (armed unless greyed out), then moved on to `pending`.
@@ -190,8 +311,10 @@ final class WheelView: NSView {
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// A drop may land a little outside the drawn wheel; a click there means "not the wheel" and closes it.
     private func slice(at point: CGPoint) -> Int? {
-        layout.slice(at: CGPoint(x: point.x - bounds.midX, y: point.y - bounds.midY))
+        layout.slice(at: CGPoint(x: point.x - bounds.midX, y: point.y - bounds.midY),
+                     margin: clickMode ? 0 : WheelLayout.hitMargin)
     }
 
     private func updateHover(_ slice: Int?) {
@@ -244,9 +367,9 @@ final class WheelView: NSView {
             for index in ring.slices {
                 let mid = layout.midAngle(of: index)
                 let isUnavailable = unavailable[index] != nil
-                let fill: NSColor = index == arming.armed ? .controlAccentColor
+                let fill: NSColor = index == highlighted ? .controlAccentColor
                     : isUnavailable ? NSColor(calibratedWhite: 0.12, alpha: 1)
-                    : index == arming.pending ? NSColor(calibratedWhite: 0.26, alpha: 1)
+                    : index == waiting ? NSColor(calibratedWhite: 0.26, alpha: 1)
                     : NSColor(calibratedWhite: 0.17, alpha: 1)
                 fill.setFill()
                 sector(around: center, ring: ring, from: mid - step / 2 + gap, to: mid + step / 2 - gap).fill()
@@ -254,7 +377,14 @@ final class WheelView: NSView {
                 let offset = layout.labelCenter(of: index)
                 drawLabel(labels[index], at: CGPoint(x: center.x + offset.x, y: center.y + offset.y),
                           size: fontSize, weight: .semibold,
-                          alpha: isUnavailable ? 0.3 : index == arming.armed ? 1 : 0.9, maxWidth: labelWidth)
+                          alpha: isUnavailable ? 0.3 : index == highlighted ? 1 : 0.9, maxWidth: labelWidth)
+                if clickMode, let digit = WheelPicker.digitLabel(of: index) {
+                    // The key that picks this slice, near the slice's inner edge.
+                    let radius = ring.innerRadius + 11
+                    drawLabel(digit, at: CGPoint(x: center.x + cos(mid) * radius, y: center.y + sin(mid) * radius),
+                              size: 10, weight: .bold,
+                              alpha: isUnavailable ? 0.15 : index == highlighted ? 0.85 : 0.4)
+                }
             }
         }
 
@@ -262,6 +392,23 @@ final class WheelView: NSView {
         let hole = layout.holeRadius - 5
         NSBezierPath(ovalIn: NSRect(x: center.x - hole, y: center.y - hole, width: hole * 2, height: hole * 2)).fill()
         drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.75, maxWidth: hole * 2 - 8)
+        if clickMode { drawHint(below: center.y - layout.outerRadius) }
+    }
+
+    /// Click mode: how to pick, in a pill just below the wheel (inside the view's hit margin).
+    private func drawHint(below top: CGFloat) {
+        let text = labels.count > 1 ? "Click a slice or type its number · Esc closes" : "Click or press Return · Esc closes"
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.8),
+        ]
+        let string = NSAttributedString(string: text, attributes: attributes)
+        let size = string.size()
+        let pill = NSRect(x: bounds.midX - size.width / 2 - 10, y: top - 10 - size.height - 6,
+                          width: size.width + 20, height: size.height + 6)
+        NSColor(calibratedWhite: 0.1, alpha: 0.9).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+        string.draw(at: CGPoint(x: pill.minX + 10, y: pill.minY + 3))
     }
 
     /// Why a hovered slice is greyed out, else where a drop goes now, else the caption.
@@ -269,7 +416,7 @@ final class WheelView: NSView {
         if let hovered, labels.indices.contains(hovered), let reason = unavailable[hovered] {
             return "\(labels[hovered]): \(reason)"
         }
-        if let armed = arming.armed, labels.indices.contains(armed) { return "→ \(labels[armed])" }
+        if let armed = highlighted, labels.indices.contains(armed) { return "→ \(labels[armed])" }
         return caption
     }
 
@@ -302,6 +449,65 @@ final class WheelView: NSView {
         for string in strings {
             string.draw(at: CGPoint(x: point.x - string.size().width / 2, y: y))
             y -= lineHeight
+        }
+    }
+
+    // MARK: click mode
+
+    override var acceptsFirstResponder: Bool { clickMode }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let mouseArea { removeTrackingArea(mouseArea) }
+        // Konvert isn't the active app while the click wheel is up, hence `.activeAlways`.
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        mouseArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard clickMode else { return super.mouseMoved(with: event) }
+        mouseOver(slice(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard clickMode else { return super.mouseExited(with: event) }
+        mouseOver(nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard clickMode else { return super.mouseDown(with: event) }
+        let slice = slice(at: convert(event.locationInWindow, from: nil))
+        hovered = slice
+        let outcome = picker.click(slice)
+        if outcome == .none { NSSound.beep() } // a greyed-out slice
+        perform(outcome)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard clickMode else { return super.keyDown(with: event) }
+        guard let key = WheelPicker.Key(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                        shift: event.modifierFlags.contains(.shift))
+        else { return NSSound.beep() }
+        let outcome = picker.press(key)
+        if outcome == .none, key != .next, key != .previous { NSSound.beep() } // no such slice, greyed out, nothing selected
+        perform(outcome)
+    }
+
+    private func mouseOver(_ slice: Int?) {
+        hovered = slice
+        picker.hover(slice)
+        needsDisplay = true
+    }
+
+    private func perform(_ outcome: WheelPicker.Outcome) {
+        needsDisplay = true
+        switch outcome {
+        case .pick(let index): onPick?(index)
+        case .cancel: onCancel?()
+        case .none: break
         }
     }
 

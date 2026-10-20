@@ -39,6 +39,43 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>GitCommit</key><string>$(git rev-parse --short HEAD 2>/dev/null || echo unknown)</string>
+    <!-- Finder services (right-click files: Services, or Quick Actions on some macOS versions), answered by
+         Sources/Konvert/ServiceProvider.swift. FinderServiceTests keeps them in step with KonvertService
+         (Sources/KonvertCore/FinderService.swift). NSRequiredContext, even empty, switches a service on by default;
+         NSShouldActivateForServiceRequest false keeps Finder in front while the click wheel takes the keys.
+         Picked up when the app launches (NSUpdateDynamicServices) or by /System/Library/CoreServices/pbs -update. -->
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Convert with Konvert…</string></dict>
+            <key>NSMessage</key><string>convertFiles</string>
+            <key>NSPortName</key><string>${APP_NAME}</string>
+            <key>NSSendFileTypes</key><array><string>public.item</string></array>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSIconName</key><string>NSRefreshTemplate</string>
+            <key>NSShouldActivateForServiceRequest</key><false/>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Konvert Tools…</string></dict>
+            <key>NSMessage</key><string>showTools</string>
+            <key>NSPortName</key><string>${APP_NAME}</string>
+            <key>NSSendFileTypes</key><array>
+                <string>public.image</string><string>com.adobe.pdf</string><string>public.movie</string><string>public.audio</string>
+            </array>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSIconName</key><string>NSActionTemplate</string>
+            <key>NSShouldActivateForServiceRequest</key><false/>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Konvert: Copy Text (OCR)</string></dict>
+            <key>NSMessage</key><string>copyText</string>
+            <key>NSPortName</key><string>${APP_NAME}</string>
+            <key>NSSendFileTypes</key><array><string>public.image</string><string>com.adobe.pdf</string></array>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSIconName</key><string>NSActionTemplate</string>
+            <key>NSShouldActivateForServiceRequest</key><false/>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

@@ -12,6 +12,10 @@ enum Prefs {
     static let modifierKey = "gestureModifier"
     static let hiddenFormatsKey = "hiddenFormats"
     static let escapeCancelsKey = "escapeCancels"
+    /// Ways in (Settings → Ways in), all on by default.
+    static let gestureEnabledKey = "entryGesture"
+    static let servicesEnabledKey = "entryServices"
+    static let menuBarDropEnabledKey = "entryMenuBarDrop"
 
     static let defaultQuality = 0.85
 
@@ -20,6 +24,9 @@ enum Prefs {
     static var playSound: Bool { UserDefaults.standard.object(forKey: playSoundKey) as? Bool ?? true }
     static var revealInFinder: Bool { UserDefaults.standard.bool(forKey: revealKey) }
     static var escapeCancels: Bool { UserDefaults.standard.object(forKey: escapeCancelsKey) as? Bool ?? true }
+    static var gestureEnabled: Bool { UserDefaults.standard.object(forKey: gestureEnabledKey) as? Bool ?? true }
+    static var servicesEnabled: Bool { UserDefaults.standard.object(forKey: servicesEnabledKey) as? Bool ?? true }
+    static var menuBarDropEnabled: Bool { UserDefaults.standard.object(forKey: menuBarDropEnabledKey) as? Bool ?? true }
 
     static var gestureModifier: GestureModifier {
         UserDefaults.standard.string(forKey: modifierKey).flatMap(GestureModifier.init(rawValue:)) ?? .shift
@@ -71,6 +78,9 @@ struct SettingsView: View {
     @AppStorage(Prefs.revealKey) private var revealInFinder = false
     @AppStorage(Prefs.modifierKey) private var modifier = GestureModifier.shift.rawValue
     @AppStorage(Prefs.escapeCancelsKey) private var escapeCancels = true
+    @AppStorage(Prefs.gestureEnabledKey) private var gestureEnabled = true
+    @AppStorage(Prefs.servicesEnabledKey) private var servicesEnabled = true
+    @AppStorage(Prefs.menuBarDropEnabledKey) private var menuBarDropEnabled = true
     @State private var filter = Prefs.wheelFilter
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -80,6 +90,15 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Ways in") {
+                Toggle("Hold \(gesture.symbol) while dragging files", isOn: $gestureEnabled)
+                Toggle("Finder: right-click files → Services", isOn: $servicesEnabled)
+                Toggle("Drop files on the menu-bar icon (⌥ for tools)", isOn: $menuBarDropEnabled)
+                Text("The services and the icon open the wheel without a drag: click a slice, or use the arrow keys and Return, or type 1–9. Esc closes it. The services are Convert with Konvert…, Konvert Tools… and Konvert: Copy Text (OCR). To take them out of Finder's menu as well, untick them in System Settings → Keyboard → Keyboard Shortcuts → Services → Files and Folders.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("Gesture") {
                 Picker("Hold while dragging files", selection: $modifier) {
                     ForEach(GestureModifier.allCases) { option in
