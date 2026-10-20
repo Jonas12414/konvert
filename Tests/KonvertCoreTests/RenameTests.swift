@@ -169,7 +169,7 @@ struct RenameTests {
         let items = [item("a.jpg"), item("b.jpg"), item("c.jpg")]
         // "Trip.jpg" exists and isn't part of the batch.
         let taken = plan(items, .template("Trip", sort: .selection), existing: ["\(folder)/Trip.jpg"])
-        #expect(taken.rows.map(\.problem) == Array(repeating: .conflict("“Trip.jpg” already exists"), count: 3))
+        #expect(taken.rows.map(\.problem) == Array(repeating: .conflict("already exists"), count: 3))
         #expect(taken.conflicts == 3 && !taken.canRename)
         // Finder's " 2": the first free numbers, around the taken one.
         var spec = RenameSpec.template("Trip", sort: .selection)
@@ -192,7 +192,7 @@ struct RenameTests {
         #expect(names(caseOnlyExt) == ["img.jpg"] && caseOnlyExt.canRename)
         // An unchanged file keeps its name; another can't take it.
         let keep = plan([item("Trip.jpg"), item("x.jpg")], .template("Trip", sort: .selection))
-        #expect(keep.rows[0].problem == nil && !keep.rows[0].isChange && keep.rows[1].problem == .conflict("same name as another file here"))
+        #expect(keep.rows[0].problem == nil && !keep.rows[0].isChange && keep.rows[1].problem == .conflict("another file gets this name"))
         // Same new name in two folders: no conflict, each stays in its folder.
         let cross = plan([item("a.jpg", in: "/tmp/one"), item("a.jpg", in: "/tmp/two")], .template("Trip"))
         #expect(cross.canRename && cross.moves.map(\.to.path).sorted() == ["/tmp/one/Trip.jpg", "/tmp/two/Trip.jpg"])
@@ -371,6 +371,82 @@ struct RenameTests {
                                    locale: Locale(identifier: "en_US_POSIX"))
         #expect(names(plan) == ["2026-10-11 0905 1.jpg", "2026-10-12 1841 2.jpg"])
         #expect(plan.rows.allSatisfy { $0.item.dateSource == .exif })
+    }
+
+    // MARK: folder rules
+
+    @Test func renameRuleTakesTheNextFreeNumberAndNeverLoops() async throws {
+        let dir = try Fixture.directory()
+        // Three scans from 2023-11-14 and one renamed earlier.
+        let scans = try ["scan_b.pdf", "scan_a.pdf", "scan_c.pdf"].map { try Self.pdf($0, created: "D:20231114221320Z", in: dir) }
+        try file("Scan 2023-11-14 01.pdf", in: dir)
+        let rule = FolderRule(folder: dir, filter: RuleFilter(namePattern: "scan*"), action: RuleActions.rename,
+                              output: .subfolder("ignored"), original: .trash, renameTemplate: "Scan {date} {n:2}")
+        #expect(rule.problem() == nil && rule.renames)
+        #expect(rule.title == "scan* → Rename “Scan {date} {n:2}”" && !rule.detail.contains("ignored"))
+        let trash = try FolderTrash()
+        let run = await RuleRunner.run(rule, on: scans, trash: trash)
+        #expect(run.result.errors.isEmpty && run.result.outputs.count == 3)
+        #expect(try listing(dir) == ["Scan 2023-11-14 01.pdf", "Scan 2023-11-14 02.pdf", "Scan 2023-11-14 03.pdf",
+                                     "Scan 2023-11-14 04.pdf"])
+        // Same date: by name. The originals stay (renamed, never trashed); no subfolder.
+        #expect(run.result.outputs.map(\.lastPathComponent).first == "Scan 2023-11-14 02.pdf")
+        #expect(try listing(trash.folder).isEmpty)
+        #expect(run.toast == "Renamed 3 PDFs in \(dir.lastPathComponent)")
+        #expect(run.entries.count == 1 && run.entries[0].renamed.count == 3 && run.entries[0].rule == rule.id)
+
+        // The renamed files still match "scan*", but they're Konvert's now: no second run (from the run or the history).
+        var loopGuard = LoopGuard()
+        loopGuard.remember(run.entries)
+        let matcher = RuleMatcher()
+        for output in run.result.outputs {
+            #expect(matcher.skipReason(output, for: rule, loopGuard: loopGuard, includingOld: true) == .madeByKonvert)
+        }
+        #expect(matcher.existingFiles(for: rule, loopGuard: loopGuard).files.map(\.lastPathComponent) == ["Scan 2023-11-14 01.pdf"])
+        // A rename from the window doesn't make a file Konvert's.
+        var manual = run.entries[0]
+        manual.rule = nil
+        var windowGuard = LoopGuard()
+        windowGuard.remember([manual])
+        #expect(!windowGuard.isKonvertOutput(run.result.outputs[0]))
+
+        // Undo renames them back.
+        let report = await HistoryUndo.undo(run.entries, trash: trash)
+        #expect(report.renamedBack.count == 3)
+        #expect(try listing(dir) == ["Scan 2023-11-14 01.pdf", "scan_a.pdf", "scan_b.pdf", "scan_c.pdf"])
+
+        // Without {n}: Finder's " 2". A rule without a template can't be saved; neither can a bad one.
+        let plain = FolderRule(folder: dir, action: RuleActions.rename, renameTemplate: "Scan {date}")
+        let again = await RuleRunner.run(plain, on: [dir.appendingPathComponent("scan_a.pdf"), dir.appendingPathComponent("scan_b.pdf")],
+                                         trash: trash)
+        #expect(again.result.outputs.map(\.lastPathComponent) == ["Scan 2023-11-14.pdf", "Scan 2023-11-14 2.pdf"])
+        #expect(FolderRule(folder: dir, action: RuleActions.rename).problem() == "Type a rename template, e.g. Scan {date} {n:2}")
+        #expect(FolderRule(folder: dir, action: RuleActions.rename, renameTemplate: "{bad}").problem()?.hasPrefix("Unknown token") == true)
+        // Stored and read back with the template.
+        let decoded = try JSONDecoder().decode(FolderRule.self, from: JSONEncoder().encode(rule))
+        #expect(decoded == rule && decoded.renameTemplate == "Scan {date} {n:2}")
+    }
+
+    /// `KONVERT_RENAME_SAMPLES=<dir> Scripts/test.sh --filter writesRenameSamplesWhenAsked`: generated files to run
+    /// `konvert-cli rename … --dry-run` on: holiday photos with EXIF dates (out of order), scans with PDF creation dates,
+    /// messy names, a second folder and a name that's already taken.
+    @Test func writesRenameSamplesWhenAsked() throws {
+        guard let folder = ProcessInfo.processInfo.environment["KONVERT_RENAME_SAMPLES"] else { return }
+        let root = URL(fileURLWithPath: folder, isDirectory: true)
+        let trip = root.appendingPathComponent("Lisbon trip", isDirectory: true)
+        let porto = root.appendingPathComponent("Porto", isDirectory: true)
+        let scans = root.appendingPathComponent("Scans", isDirectory: true)
+        for dir in [trip, porto, scans] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        for (name, taken) in [("IMG_2043.JPG", "2026:10:12 19:02:44"), ("IMG_2041.JPG", "2026:10:11 09:05:00"),
+                              ("IMG_2042.JPG", "2026:10:12 18:41:07"), ("IMG_2044.jpeg", "2026:10:13 11:20:31")] {
+            _ = try Self.exifJPEG(name, taken: taken, in: trip)
+        }
+        _ = try Self.exifJPEG("IMG_3001.JPG", taken: "2026:10:14 16:10:00", in: porto)
+        _ = try Self.exifJPEG("2026-10-12 Lisbon 02.jpg", taken: "2026:10:12 08:00:00", in: trip)
+        _ = try Self.pdf("scan_0001.pdf", created: "D:20261002091500+02'00'", in: scans)
+        _ = try Self.pdf("scan_0002.pdf", created: "D:20261015174200+02'00'", in: scans)
+        try file("Meeting_notes_final_FINAL.txt", in: scans)
+        try file("my_HOLIDAY  packing list.txt", in: scans)
     }
 
     // MARK: the tool

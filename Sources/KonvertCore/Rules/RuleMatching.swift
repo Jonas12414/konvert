@@ -16,6 +16,12 @@ public struct LoopGuard: Sendable {
 
     public mutating func remember(_ entries: [HistoryEntry]) {
         for entry in entries {
+            // A Rename rule's files under their new names (T17s): never picked up again, or "Scan*" → "Scan {n}" loops.
+            // Renames of Jonas's own (the window) stay his files.
+            for renamed in entry.renamed where entry.rule != nil && entry.undone == nil {
+                paths.insert(RulePaths.canonical(URL(fileURLWithPath: renamed.to)).path)
+                files.insert(FileKey(device: renamed.file.device, inode: renamed.file.inode))
+            }
             for output in entry.outputs {
                 paths.insert(RulePaths.canonical(URL(fileURLWithPath: output.path)).path)
                 files.insert(FileKey(device: output.file.device, inode: output.file.inode))

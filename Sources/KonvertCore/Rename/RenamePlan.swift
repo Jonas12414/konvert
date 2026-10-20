@@ -177,8 +177,8 @@ public struct RenamePlan: Sendable, Equatable {
             func taken(_ name: String) -> String? {
                 let url = item.folder.appendingPathComponent(name)
                 let target = key(url)
-                if claimed.contains(target) { return "same name as another file here" }
-                if exists(url), !leaving.contains(target) { return "“\(name)” already exists" }
+                if claimed.contains(target) { return "another file gets this name" }
+                if exists(url), !leaving.contains(target) { return "already exists" }
                 return nil
             }
             guard let reason = taken(newName) else {

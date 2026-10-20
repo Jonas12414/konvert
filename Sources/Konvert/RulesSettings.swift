@@ -164,6 +164,8 @@ struct RuleDraft: Identifiable {
     var onlyNewFiles: Bool
     var original: FolderRule.Original
     var created: Date
+    /// T17s: the template when the action is Rename.
+    var renameTemplate: String
 
     init(_ rule: FolderRule?, isNew: Bool) {
         id = rule?.id ?? UUID()
@@ -184,11 +186,28 @@ struct RuleDraft: Identifiable {
         onlyNewFiles = rule?.onlyNewFiles ?? true
         original = rule?.original ?? .keep
         created = rule?.created ?? Date()
+        renameTemplate = rule?.renameTemplate ?? "Scan {date} {n:2}"
     }
 
     static func tag(_ action: HistoryEntry.Action) -> String { "\(action.kind.rawValue):\(action.id)" }
 
+    static let renameTag = tag(RuleActions.rename)
+    var renames: Bool { actionTag == Self.renameTag }
+
+    /// "scan.pdf → Scan 2026-10-20 01.pdf": the template on a made-up file, for the editor.
+    var renameExample: String {
+        var spec = RenameSpec.template(renameTemplate, sort: .date)
+        spec.numberConflicts = true
+        let item = RenameItem(url: (folder ?? URL(fileURLWithPath: "/Folder")).appendingPathComponent("scan0042.pdf"),
+                              date: Date(), dateSource: .pdf)
+        let plan = RenamePlan.make([item], spec: spec, exists: { _ in false })
+        if let error = plan.error { return error }
+        let row = plan.rows[0]
+        return row.problem.map { "\(row.newName): \($0.text)" } ?? "scan0042.pdf → \(row.newName)"
+    }
+
     var action: HistoryEntry.Action? {
+        if renames { return RuleActions.rename }
         let parts = actionTag.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return nil }
         switch parts[0] {
@@ -205,9 +224,10 @@ struct RuleDraft: Identifiable {
         let rule = FolderRule(id: id, folder: folder,
                               filter: RuleFilter(kinds: kind.map { [$0] } ?? [], extensions: RuleFilter.extensions(from: extensions),
                                                  namePattern: namePattern),
-                              action: action, output: useSubfolder ? .subfolder(subfolder.trimmingCharacters(in: .whitespaces)) : .nextToOriginal,
-                              isEnabled: isEnabled, onlyNewFiles: onlyNewFiles, original: original,
-                              created: isNew ? Date() : created)
+                              action: action,
+                              output: useSubfolder && !renames ? .subfolder(subfolder.trimmingCharacters(in: .whitespaces)) : .nextToOriginal,
+                              isEnabled: isEnabled, onlyNewFiles: onlyNewFiles, original: renames ? .keep : original,
+                              created: isNew ? Date() : created, renameTemplate: renames ? renameTemplate : nil)
         if let problem = rule.problem() { return .failure(RuleProblem(problem)) }
         return .success(rule)
     }
@@ -235,7 +255,7 @@ struct RuleEditor: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Button("Choose…", action: chooseFolder)
-                        }
+                            }
                     }
                 }
                 Section("Which files") {
@@ -265,23 +285,36 @@ struct RuleEditor: View {
                                 Text(tool.name).tag(RuleDraft.tag(.tool(tool)))
                             }
                         }
+                        Section("Rename") {
+                            Text("Rename with a template").tag(RuleDraft.renameTag)
+                        }
                     }
-                    Picker("Put the result", selection: $draft.useSubfolder) {
-                        Text("Next to the original").tag(false)
-                        Text("In a subfolder").tag(true)
-                    }
-                    if draft.useSubfolder {
-                        TextField("Subfolder", text: $draft.subfolder, prompt: Text(RuleOutput.defaultSubfolder))
-                    }
-                    Picker("Afterwards", selection: $draft.original) {
-                        Text("Keep the original").tag(FolderRule.Original.keep)
-                        Text("Move the original to the Trash").tag(FolderRule.Original.trash)
-                    }
-                    if draft.original == .trash {
-                        Text("Only after it worked. Undo (the toast, ⌘Z, or Recent) moves the result to the Trash and puts the original back.")
+                    if draft.renames {
+                        TextField("Template", text: $draft.renameTemplate, prompt: Text("Scan {date} {n:2}"))
+                            .font(.system(.body, design: .monospaced))
+                        Text("\(draft.renameExample)\nIn place, by date taken: {n} takes the next free number, a taken name gets “ 2”. "
+                             + "Tokens: {name} {n} {n:2} {date} {date:yyyy-MM} {time} {ext} {folder}.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Picker("Put the result", selection: $draft.useSubfolder) {
+                            Text("Next to the original").tag(false)
+                            Text("In a subfolder").tag(true)
+                        }
+                        if draft.useSubfolder {
+                            TextField("Subfolder", text: $draft.subfolder, prompt: Text(RuleOutput.defaultSubfolder))
+                        }
+                        Picker("Afterwards", selection: $draft.original) {
+                            Text("Keep the original").tag(FolderRule.Original.keep)
+                            Text("Move the original to the Trash").tag(FolderRule.Original.trash)
+                        }
+                        if draft.original == .trash {
+                            Text("Only after it worked. Undo (the toast, ⌘Z, or Recent) moves the result to the Trash and puts the original back.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 Section {

@@ -122,7 +122,8 @@ public final class ToolRegistry: Sendable {
         var result: [String: String] = [:]
         for url in urls where ToolInput.of(url) == .video {
             guard let streams = await probes.streams(for: url), !streams.hasVideo else { continue }
-            for tool in tools where tool.applies(to: .video) { result[tool.id] = "no video track" }
+            // Rename… takes any file, picture or not.
+            for tool in tools where tool.applies(to: .video) && !tool.takesAnyFile { result[tool.id] = "no video track" }
         }
         return result
     }

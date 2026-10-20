@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, gesture untested |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). ✅ T17s: Rename… window for any selection (template / find & replace / case, live preview, conflict-safe, one Undo), `konvert-cli rename`, rename folder rules. Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, T17s 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
@@ -515,6 +515,65 @@ rules, the history and Undo. Like every PDF tool they run in the `konvert-cli to
   writesPDFToolSamplesWhenAsked` writes them as files for the CLI.
 - **Open:** page ranges ("pages 3–5"), merge/interleave two scans (front + back stacks), rotate single pages, a
   per-tool hide list for the ⇧⌥ wheel (would bring PDFs back to one ring), inline images, Lab/DeviceN images.
+
+## Rename (T17s)
+
+⇧⌥ → **Rename…** for any selection of files and folders (one window for all of them), `konvert-cli rename`, and a
+folder-rule action. Core in `Sources/KonvertCore/Rename/`, UI-free and tested; the window is `Sources/Konvert/RenameWindow.swift`.
+- **Spec** (`RenameSpec`, Codable): one of three modes (the window's tabs; each keeps its fields while another is shown),
+  extension handling (keep / lowercase / change; packages always keep theirs, folders have none), sort order (name =
+  `localizedStandardCompare`, date taken then name, or as selected; only the template mode numbers, the other modes keep
+  the selection order) and `numberConflicts` (Finder's " 2"). The app remembers the last spec that renamed something
+  (`Prefs.renameSpec`, without "Add “ 2”").
+- **Template** (`RenameTemplate`): free text plus `{name}` (base name), `{ext}`, `{folder}` (the parent's name), `{n}` /
+  `{n:3}` (counter from `start`, padded; a wider number isn't cut), `{date}` (`yyyy-MM-dd`) / `{date:<DateFormatter
+  pattern>}`, `{time}` (`HH.mm.ss`: `:` isn't allowed in names) / `{time:…}`, `{{` `}}` for braces; token names ignore
+  case; unknown tokens, unclosed braces, `{n:0}` and empty patterns are errors that disable Rename. Dates use the
+  Gregorian calendar whatever the locale (Thai would write 2569) and the Mac's locale for month/weekday names.
+- **Date taken** (`CaptureDate`, metadata only): EXIF DateTimeOriginal, else DateTimeDigitized (read as local wall-clock
+  time, OffsetTimeOriginal ignored on purpose, so `{time}` is what the camera showed) → AVFoundation `creationDate`
+  (QuickTime/MP4) → the PDF info dictionary's /CreationDate (`CGPDFStringCopyDate`, no PDFKit) → the file's creation
+  date. The window reads every file's date once when it opens (off the main thread); the CLI only when the template or
+  the sort needs it.
+- **Plan** (`RenamePlan.make`, pure apart from an injected `exists`): new names in sort order; per row invalid (empty,
+  "."/"..", `/`, `:`, control characters, > 255 bytes UTF-8, a new leading dot) or conflict. Names compare like APFS
+  (case- and normalization-insensitive). Unchanged names keep their place; changed ones claim theirs first come first
+  served; a name on disk is free when the file there is one of the batch that moves away (chains a→b→c, swaps a↔b,
+  case-only changes). Rename is enabled only with no conflict, no invalid name, no template error and something to do.
+- **Renaming** (`RenameBatch.apply`): `FileManager.moveItem` within each item's folder (it refuses to replace anything).
+  Items whose name another item wants first step aside to a hidden `.konvert-rename-<id>` name in their folder, so
+  order, swaps and case-only changes don't matter. Before anything moves, every target is checked again: a name taken
+  since the preview stops the whole batch ("Nothing renamed: “x” is taken now"). A failed move renames everything
+  done so far back: all or nothing.
+- **History and Undo:** the batch is one `HistoryEntry` (action `rename`, inputs = old paths, `renamed` = old/new path +
+  `FileIdentity` of the renamed file; the "renamed" key is only written when present). `HistoryUndo` renames back through
+  the same `RenameBatch.apply` (so swaps undo too) for files that still match their identity and whose old name is free;
+  the others are skipped and named ("not renamed back: “b.txt” is taken"). Undo of a rename never touches the Trash.
+  Reveal in Finder selects the new names (the old ones once undone). Retry of a failed rename opens the window again.
+- **Tool:** `RenameTool` (`rename`, last on the ⇧⌥ wheel) is interactive with `opensForSelection` (one window for any
+  number of files, unlike Trim…) and `takesAnyFile` (offered for every file and folder, so a `.txt` or a folder gets a
+  one-slice tools wheel). Never for promised files (they only arrive at the drop). Its `run` is "nothing to gain"
+  (the matrix skips it). Side effect: the fullest photo wheel (a big JPEG) has 11 slices now and so two rings; a PDF
+  has 14.
+- **Folder rules:** action `RuleActions.rename` + `FolderRule.renameTemplate` (`renameSpec`: sort by date taken, extension
+  kept). The files are renamed in place (output and "afterwards" don't apply, the editor hides them). With `{n}` a file
+  takes the next number whose name is free (a later scan becomes "Scan 2026-10-15 02", not "… 01 2"); without it, a taken
+  name gets " 2". The run's renamed files go into the loop guard (and, from the history, `LoopGuard.remember` takes
+  `renamed` of rule entries only: files renamed in the window stay Jonas's own), so "scan*" → "Scan {date}" never
+  loops. `konvert-cli watch <folder> --rename '<template>'` runs one on a test folder.
+- **CLI:** `konvert-cli rename <files> --template … | --find … --replace … [--regex] [--case-sensitive] | --case …
+  [--trim] [--underscores]`, `--ext`, `--sort`, `--start`, `--number-conflicts`, `--locale`, `--dry-run` (the preview
+  table), `--json`. Without `--dry-run` it renames, or exits 1 while anything is red. No history (the app only).
+- **Tests** (`RenameTests`, serialized, all in temp folders): tokens/padding/errors, locales and the Gregorian year, sort
+  orders, regex and plain replace, case modes, extension handling, invalid names (bytes not characters), conflicts and
+  numbering, chains/swaps/case-only on disk, cross-folder batch, rollback, Undo round trip through `HistoryLog`, skipped
+  Undo, EXIF dates written with ImageIO, a hand-written PDF with /CreationDate, the rename rule (next free number, loop
+  guard, Undo), the registry. `KONVERT_RENAME_SAMPLES=<dir> Scripts/test.sh --filter writesRenameSamplesWhenAsked`
+  writes sample photos/scans for the CLI. The UI snapshot draws `rename-*.png`, `rule-editor-rename.png`,
+  `30-tools-3-photos-rename-armed.png`, and writes `rename-preview.txt` / `rename-undo.txt` (a real rename + Undo in a
+  temp folder).
+- **Open:** a per-folder counter for cross-folder batches (the counter runs over the whole batch now), insert/remove
+  characters at a position, EXIF fields beyond the date (camera model, GPS place), a rename rule with the other modes.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

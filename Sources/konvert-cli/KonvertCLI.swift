@@ -20,7 +20,7 @@ import PDFKit
 ///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
 ///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
 ///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
-///   konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+///   konvert-cli watch <folder> (--to <format> | --tool <id> | --rename 'Scan {date} {n:2}') [--ext heic,heif] [--name 'Screenshot*']
 ///                     [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
 ///                                               a folder rule (T17o) in this process: the same watcher, settle wait,
 ///                                               loop guard and runner as the app, one line per run; no history, and
@@ -191,10 +191,11 @@ struct KonvertCLI {
             let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
             print(String(decoding: data, as: UTF8.self))
         } else {
-            print(previewTable(plan, locale: locale))
+            print(previewTable(plan, locale: locale, dates: spec.needsDates))
             if dryRun { print("dry run: nothing renamed") }
             else if let renamed { print(renamed.toast) }
         }
+        fflush(stdout)
         if let error = renamed?.error ?? plan.error { throw CLIError(error) }
         if !dryRun, !plan.canRename {
             throw CLIError(plan.error ?? (plan.changes == 0 && plan.conflicts == 0 && plan.invalid == 0 ? "nothing to rename"
@@ -202,23 +203,24 @@ struct KonvertCLI {
         }
     }
 
-    /// The preview as a table: old name → new name, date and its source, and what's wrong. Several folders: the
-    /// folder's name before each old name.
-    static func previewTable(_ plan: RenamePlan, locale: Locale) -> String {
+    /// The preview as a table: old name → new name, the date and its source (when the template uses it or sorts by
+    /// it), and what's wrong. Several folders: the folder's name before each old name.
+    static func previewTable(_ plan: RenamePlan, locale: Locale, dates showDates: Bool) -> String {
         let folders = Set(plan.rows.map(\.item.folder.path))
         let old = plan.rows.map { folders.count > 1 ? "\($0.item.folder.lastPathComponent)/\($0.oldName)" : $0.oldName }
         let width = min(48, old.map(\.count).max() ?? 0)
         let newWidth = min(48, plan.rows.map(\.newName.count).max() ?? 0)
         let dates = DateFormatter()
         dates.locale = locale
+        dates.calendar = Calendar(identifier: .gregorian)
         dates.dateFormat = "yyyy-MM-dd HH:mm"
         func pad(_ text: String, _ width: Int) -> String { text + String(repeating: " ", count: max(0, width - text.count)) }
         var lines: [String] = []
         for (index, row) in plan.rows.enumerated() {
             var line = pad(old[index], width) + "  →  " + pad(row.isChange ? row.newName : "(unchanged)", newWidth)
-            line += "  \(dates.string(from: row.item.date)) \(row.item.dateSource.rawValue)"
+            if showDates { line += "  \(dates.string(from: row.item.date)) \(row.item.dateSource.rawValue)" }
             switch row.problem {
-            case .conflict(let reason)?: line += "  ✗ taken: \(reason)"
+            case .conflict(let reason)?: line += "  ✗ name taken: \(reason)"
             case .invalid(let reason)?: line += "  ✗ invalid: \(reason)"
             case nil: if row.numbered { line += "  (numbered: name was taken)" }
             }
@@ -484,14 +486,17 @@ struct KonvertCLI {
     static func watch(_ args: [String]) async throws {
         var rest = args
         let action: HistoryEntry.Action
-        if let id = take("--to", from: &rest) {
+        let renameTemplate = take("--rename", from: &rest)
+        if renameTemplate != nil {
+            action = RuleActions.rename
+        } else if let id = take("--to", from: &rest) {
             guard let format = Format.with(id: id) else { throw CLIError("unknown format \(id)") }
             action = .format(format)
         } else if let id = take("--tool", from: &rest) {
             guard let tool = registry.tool(id: id) else { throw CLIError("unknown tool \(id)") }
             action = .tool(tool)
         } else {
-            throw CLIError("watch needs --to <format> or --tool <id>")
+            throw CLIError("watch needs --to <format>, --tool <id> or --rename '<template>'")
         }
         let extensions = take("--ext", from: &rest).map(RuleFilter.extensions(from:)) ?? []
         let name = take("--name", from: &rest) ?? ""
@@ -514,7 +519,7 @@ struct KonvertCLI {
             }
         }
         let rule = FolderRule(folder: folder, filter: RuleFilter(extensions: extensions, namePattern: name), action: action,
-                              output: output, original: trashInto == nil ? .keep : .trash)
+                              output: output, original: trashInto == nil ? .keep : .trash, renameTemplate: renameTemplate)
         if let problem = rule.problem() { throw CLIError(problem) }
         let trash = FolderTrashCan(folder: trashInto ?? folder)
         let watcher = RuleWatcher(timing: RuleWatcher.Timing(quietPeriod: quiet),
@@ -589,7 +594,7 @@ struct KonvertCLI {
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
                konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
-               konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+               konvert-cli watch <folder> (--to <format> | --tool <id> | --rename '<template>') [--ext heic,heif] [--name 'Screenshot*']
                    [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
                konvert-cli trim <video-or-audio> --in <seconds> --out <seconds> [--exact] [--into <dir>] [--json]
                konvert-cli rename <file>... (--template '{date} {n:2}' [--start 1] [--sort name|date|selection]

@@ -11,7 +11,8 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 1. **⇧-drag** (the main gesture). Hold ⇧ while you drag files or folders, in Finder or anywhere else. The format
    wheel appears at the cursor; drop on a slice. Hold ⇧⌥ for the tools wheel (compress, resize, rotate, strip
    metadata, trim borders, read QR, OCR; for videos and audio also Trim… and Speed; for PDFs also the page tools:
-   split, rotate 180°, remove blank pages, reverse, extract images). Settings → Gesture can change ⇧ to ⇧⌃.
+   split, rotate 180°, remove blank pages, reverse, extract images; for any files and folders **Rename…**).
+   Settings → Gesture can change ⇧ to ⇧⌃.
 2. **Right-click → Services** (Finder). Select files, right-click, open **Services** at the bottom of the menu (some
    macOS versions also list them under **Quick Actions**), then pick:
    - **Convert with Konvert…**: the format wheel opens at the mouse.
@@ -73,6 +74,7 @@ Rules worth adding (Konvert doesn't add them for you):
 | Screenshots → Compress | `~/Desktop` | extension `png`, name `Screenshot*` (on a German Mac: `Bildschirmfoto*`; both: `Screenshot*, Bildschirmfoto*`) | Compress | next to the original (or move the original to the Trash) |
 | Scans → Searchable PDF | the folder your scanner app saves to | kind PDFs | Searchable PDF | a subfolder such as `Searchable` |
 | Duplex scans → Remove blank pages | the folder your scanner app saves to | kind PDFs | Remove blank pages | a subfolder such as `Clean` |
+| Scans → Rename | the folder your scanner app saves to | kind PDFs, name `scan*` | Rename with a template: `Scan {date} {n:2}` | renamed in place |
 
 Point rules at folders where new files simply land. Don't aim them at folders that another tool or script already
 sorts or moves files in and out of.
@@ -102,7 +104,7 @@ still don't appear, check that they're ticked in System Settings → Keyboard �
 
 ### PDF page tools
 
-⇧⌥ on a PDF gives 13 tools on two rings. The inner ring holds the page chores:
+⇧⌥ on a PDF gives 14 tools on two rings (the last one is Rename…, see below). The inner ring holds the page chores:
 
 - **Split pages:** one PDF per page, in a new folder `<name> pages/` (`<name> p01.pdf`, `<name> p02.pdf`, …). Links,
   notes and each page's rotation are kept.
@@ -124,6 +126,40 @@ On the outer ring:
 Every result has **Undo** in the toast and in Recent; a folder goes to the Trash as a whole. Folder rules can use all
 of them, e.g. "Scans → Remove blank pages" or "Split pages" on a scan folder. Password-protected PDFs aren't changed.
 From Terminal: `konvert-cli tool split-pages|rotate-right|rotate-180|remove-blank|reverse-pages|extract-images file.pdf`.
+
+### Rename files
+
+⇧⌥ on any selection (files, folders, from several folders at once) → **Rename…** opens a window with a live preview:
+every old name → new name, in the order they'll be numbered. Three ways to rename (the tabs):
+
+- **Template:** free text plus tokens. `{name}` the current name, `{n}` a counter (`{n:2}` → 01, 02, …; **Start at**
+  sets the first number), `{date}` the date taken (`{date:dd.MM.yy}` or any other pattern; month names follow the
+  Mac's language), `{time}` (`18.41.07`), `{ext}` the extension, `{folder}` the folder's name. Example:
+  `{date:yyyy-MM-dd} Lisbon {n:2}` → `2026-10-12 Lisbon 01.jpg`. The date taken is the photo's camera date (EXIF),
+  a video's recording date, a PDF's creation date, otherwise when the file was created. **Order:** by name (Finder's
+  order), by date taken, or as selected.
+- **Find & Replace:** plain text or a regular expression (`IMG_(\d+)` → `Lisbon $1`), with **Match case**. Only the
+  name changes, never the extension.
+- **Case:** lower case, UPPER CASE, Title Case, Sentence case; **Trim spaces** (also double spaces inside);
+  **_ → space**.
+- **Extension** (all tabs): keep (the default), lowercase (`.JPG` → `.jpg`), or change to another (`.jpeg` → `.jpg`).
+  Apps and other packages (`.app`, `.rtfd`) always keep theirs.
+
+**Nothing is ever overwritten.** A name that's taken (by a file that stays, or by two files of the selection) shows in
+red and **Rename** stays off until it's resolved: change the template, or tick **Add “ 2” to taken names** (Finder's
+way: `Lisbon 02 2.jpg`). Names Finder wouldn't accept (with `/` or `:`, longer than 255 bytes, a new leading dot that
+would hide the file) are red too, with the reason. Swapping names (a ↔ b) and changing only the case work. Each file
+stays in its own folder. **Return** renames, **Esc** cancels; the window remembers the last settings.
+
+The whole batch is one entry in **Recent**, and **Undo** (the toast, ⌘Z while it's up, or Recent) gives every file its
+old name back; a file you changed since, or whose old name is taken again, is left alone and named in the toast. Rename
+never uses the Trash. Folder rules can rename too ("Scans → `Scan {date} {n:2}`"): the files are renamed in place,
+`{n}` takes the next free number, and a renamed file is never picked up again.
+
+From Terminal: `konvert-cli rename *.jpg --template '{date} Lisbon {n:2}' --sort date --dry-run` prints the preview
+table; without `--dry-run` it renames (and refuses while anything is red; `--number-conflicts` adds the “ 2”).
+`--find/--replace [--regex]` and `--case lower|upper|title|sentence [--trim] [--underscores]` for the other tabs,
+`--ext keep|lower|jpg`.
 
 ## Smaller files for sending
 
