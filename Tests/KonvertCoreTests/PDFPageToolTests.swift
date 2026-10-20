@@ -183,8 +183,10 @@ extension ToolRegistryTests {
             let pdf = try PDFToolFixture.pdf(numbered(2), name: "Brief", in: dir)
             let ids = registry.tools(for: [pdf]).map(\.id)
             #expect(ids == ["compress", "split-pages", "rotate-right", "rotate-180", "remove-blank", "reverse-pages",
-                            "extract-images", "strip-metadata", "trim", "read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "rename"])
-            // 14 slices (Rename… since T17s): the page chores on the inner ring of six, the rest outside.
+                            "extract-images", "strip-metadata", "trim", "read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "scan-pdf",
+                            "rename"])
+            // 15 slices (Rename… since T17s, Scans → searchable PDF since T17v): the page chores on the inner ring of six,
+            // the rest outside.
             let layout = WheelLayout(sliceCount: ids.count)
             #expect(layout.rings.count == 2 && layout.rings[0].slices == 0..<6)
             // Photos don't get any of them (their wheel keeps one ring).

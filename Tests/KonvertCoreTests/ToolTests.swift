@@ -157,10 +157,10 @@ enum ToolFixture {
         #expect(registry.tool(id: "nope") == nil)
     }
 
-    /// Images and PDFs end with Read QR and the three OCR tools; every file on disk then gets Rename… (T17s, not for
-    /// promised files: it opens a window).
-    static let textTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "rename"]
-    static let promisedTextTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf"]
+    /// Images and PDFs end with Read QR, the three OCR tools and Scans → searchable PDF (T17v); every file on disk then
+    /// gets Rename… (T17s, not for promised files: it opens a window).
+    static let textTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "scan-pdf", "rename"]
+    static let promisedTextTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "scan-pdf"]
 
     @Test func offersToolsByKindAndSize() async throws {
         let dir = try Fixture.directory()
@@ -170,8 +170,8 @@ enum ToolFixture {
         let big = try Fixture.image(.jpg, name: "big", width: 3000, height: 2000, in: dir)
         #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"]
             + Self.textTools)
-        // The fullest photo wheel: 11 slices since Rename… (T17s), so two rings.
-        #expect(ids([big]).count == 11)
+        // The fullest photo wheel: 12 slices since Rename… (T17s) and Scans → searchable PDF (T17v), so two rings.
+        #expect(ids([big]).count == 12)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
         // T17q's page tools: 13 slices, two rings (see PDFPageToolTests).

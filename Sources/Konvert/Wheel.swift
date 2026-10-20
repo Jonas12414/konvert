@@ -433,19 +433,27 @@ final class WheelView: NSView {
         return path
     }
 
-    /// Centred at `point`; wider than `maxWidth` breaks at the space nearest the middle (one break at most).
+    /// Centred at `point`; wider than `maxWidth` breaks at the space nearest the middle. A half that is still too wide
+    /// breaks once more (T17v: "Scans → / searchable / PDF"); labels that fit on two lines are unchanged.
     private func drawLabel(_ text: String, at point: CGPoint, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat,
                            maxWidth: CGFloat = .infinity) {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: size, weight: weight),
             .foregroundColor: NSColor.white.withAlphaComponent(alpha),
         ]
+        func tooWide(_ line: String) -> Bool { NSAttributedString(string: line, attributes: attributes).size().width > maxWidth }
+        func halves(_ line: String) -> [String]? {
+            guard let space = line.indices.filter({ line[$0] == " " })
+                .min(by: { abs(line.distance(from: line.startIndex, to: $0) - line.count / 2)
+                           < abs(line.distance(from: line.startIndex, to: $1) - line.count / 2) }) else { return nil }
+            return [String(line[..<space]), String(line[line.index(after: space)...])]
+        }
         var lines = [text]
-        if NSAttributedString(string: text, attributes: attributes).size().width > maxWidth,
-           let space = text.indices.filter({ text[$0] == " " })
-               .min(by: { abs(text.distance(from: text.startIndex, to: $0) - text.count / 2)
-                          < abs(text.distance(from: text.startIndex, to: $1) - text.count / 2) }) {
-            lines = [String(text[..<space]), String(text[text.index(after: space)...])]
+        if tooWide(text), let split = halves(text) {
+            lines = split
+            if let index = lines.firstIndex(where: tooWide), let again = halves(lines[index]) {
+                lines.replaceSubrange(index...index, with: again)
+            }
         }
         let strings = lines.map { NSAttributedString(string: $0, attributes: attributes) }
         let lineHeight = strings[0].size().height

@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). ✅ T17s: Rename… window for any selection (template / find & replace / case, live preview, conflict-safe, one Undo), `konvert-cli rename`, rename folder rules. Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, T17s 2026-10-20, gesture untested |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). ✅ T17q: PDF page tools (Split pages, Rotate 180°, Remove blank pages, Reverse pages, Extract images; PDFKit/CoreGraphics only). ✅ T17s: Rename… window for any selection (template / find & replace / case, live preview, conflict-safe, one Undo), `konvert-cli rename`, rename folder rules. ✅ T17v: Scans → searchable PDF (photos and scanned PDFs → one cleaned-up, searchable PDF without blanks, one Undo; Vision + CoreImage only). Open: manual crop, page ranges | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, T17q 2026-10-20, T17s 2026-10-20, T17v 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle, ✅ onboarding (T17u: first-run welcome, permission check, "How to use Konvert…" cheat sheet from the catalogs). Open: name, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
@@ -648,6 +648,71 @@ folder-rule action. Core in `Sources/KonvertCore/Rename/`, UI-free and tested; t
   `WheelPicker.Key` / `TrimEditor.Key`; the rename rows' samples through `RenameTemplate`.
 - **Untested by hand:** the welcome at a real first launch, the demo's animation timing, "Open Settings…" from the
   welcome (`openSettings` from an `NSHostingView` window), and how the windows behave with Finder in front.
+
+## Scans → searchable PDF (T17v)
+
+The paperwork case: four phone photos of a letter → one clean, searchable PDF, in one ⇧⌥ pick. One tool chains what
+"1 PDF", Searchable PDF (T17j) and Remove blank pages (T17q) did one at a time.
+- **Tool:** `ScanPDFTool` (`scan-pdf`), offered for images and PDFs (any mix), wheel label "Scans → searchable PDF",
+  "Scan → searchable PDF" for one file (`Tool.label(for:)`, the app's wheel and the snapshot use it). Placed after
+  Searchable PDF, so a PDF's ⇧⌥ wheel has 15 slices (still two rings), a big photo's 12.
+- **Whole selection, one result:** new `Tool.combinesSelection` (default false) + `Tool.ordered(_:)`. `ToolRequest.inputs`
+  carries every input; `ToolRegistry.run(_:on: [URL])` orders them, names the result after the first
+  (`<first> (scan).pdf`, next to it, never overwriting) and `runAll` makes it one `BatchItem` with all inputs (like
+  "1 PDF"): one history entry, one Undo (the PDF to the Trash; the photos are never touched), Retry re-runs the batch.
+  `runIsolated` sends the whole selection to one `konvert-cli tool scan-pdf a b c --json` child when any input is a PDF
+  (images alone stay in-process like the other image tools); its progress lines restart the 60 s clock.
+- **1. Order** (`ScanOrder.sorted`): when *every* file has a camera-style name (`IMG_0412`, `IMG-20261020-WA0001`,
+  `DSC01234`, `DSCF…`, `PXL_2026…`, `P1000123`, `Photo 2026-…`: a known prefix, then ≥ 3 digits) *and* an EXIF capture
+  time (`CaptureDate.exif`: DateTimeOriginal, else Digitized), by capture time, name breaking ties; otherwise by name,
+  natural sort like Finder (`localizedStandardCompare`: "Brief 2" before "Brief 10", case-insensitive). One file without a
+  time or with another name (a PDF, "Seite 3.jpg") puts the whole batch on name order: mixing the two rules would
+  interleave unpredictably.
+- **2. Upright:** EXIF first (`Imaging.uprightImage`), then the text: `TextOrientation` runs Vision's *accurate*
+  recognizer (no language correction) on a copy ≤ 1600 px long and counts characters on lines running left→right vs
+  right→left (Vision reports a line's corners in the text's own direction, so an upside-down page's lines run
+  backwards). Turned by 180° when ≥ 12 characters run backwards and more than twice as many as forwards; pages with
+  little text stay. Measured on the fixtures: 660/336/253 characters one way, 0 the other, about 0.3 s per page.
+  The fast recognizer was tried first and is useless here: it reads upside-down glyphs as confident nonsense
+  ("I UOA L 8iies"), scoring within 5 % of the upright reading. Sideways pages (90°) are not turned (EXIF covers phone
+  photos; a sideways line doesn't vote). Scanned PDF pages (no text layer) get the same check on a 150 dpi rendering and
+  are turned with /Rotate; typed pages are left alone.
+- **3. Cleanup** (default on; Settings → General → Output "Scans → PDF: crop photos to the page and straighten them",
+  `Prefs.scanCleanup`, `ConversionOptions.scanCleanup`, `--no-cleanup` in the CLI and the child): `DocumentCleanup`
+  finds the sheet with `VNDetectDocumentSegmentationRequest` (confidence ≥ 0.5), else the largest
+  `VNDetectRectanglesRequest` (≥ 30 % of the photo); `CIPerspectiveCorrection` takes it out straight (each corner first moved 2.5 % towards the
+  middle: the detected edge can sit a few pixels out on the desk, which left a dark line along the page in the first
+  CLI run); `CIColorControls` contrast 1.12. Plausibility, else the photo is used unchanged: ≥ 20 % of the photo; ≥ 95 % only when a corner is > 4 %
+  off the frame's (a flatbed scan or a screenshot that is all page stays as it is); and the sheet must stand out: mean
+  brightness inside vs outside the quad on a 96 × 96 thumbnail differ by ≥ 0.12 (the segmenter returns a skewed
+  near-full-frame quad even for an empty white sheet). PDF pages are never cropped.
+- **4. Combine:** each photo becomes one page 595.276 pt (A4) wide, height by its aspect ratio, pixels ≤ 2480 wide
+  (300 dpi across A4; a 12 MP photo shrinks to about 7 MP), JPEG 0.8 (`Imaging.jpegBacked`). PDF pages are copied as
+  they are (vector and text kept, own size). `PDFDocument` assembly like "1 PDF".
+- **5. Blank pages:** `BlankPage.isBlank` (T17q) on every combined page, *before* recognition: the same pages go (a
+  blank page has no text either way) and there's less to read. Only blank pages: all kept, like Remove blank pages.
+- **6. OCR:** `SearchablePDF.makeFromPDF` (T17j) on the combined PDF: pages without a text layer recognized at 300 dpi
+  on up to 4 cores and redrawn with the invisible text; typed pages pass through. "Already searchable" / "no text"
+  are not failures: the combined PDF is used as it is.
+- **7. Result:** `ToolOutcome.noted(<first> (scan).pdf, "4 pages · 1 blank removed · searchable")` ("no text found"
+  instead of "searchable" when nothing was read), so the toast reads "Brief 1 (scan).pdf · 4 pages · 1 blank removed ·
+  searchable · 1.4 MB" with Undo (+ ⌘Z), the history keeps the note. Progress: preparing the pages 0–40 %, OCR the rest.
+- **Rules:** `RuleActions.tools` offers it automatically; `RuleRunner` goes through `runAll`, so a rule ("new photos in
+  folder X → Scans → searchable PDF") makes one PDF per settled batch (the watcher waits up to 5 s while more files
+  arrive), named after the batch's first file; "trash the original" trashes the batch's photos once the PDF exists.
+- **Photos/Mail drops** (`PromisedDrop`) go through `runAll` too: four photos dragged out of Photos → one PDF in
+  ~/Downloads.
+- **Tests** (`ScanPDFTests` under the serialized `OCRTests`; all fixtures drawn in-test, no real photo): JPEG pages of the
+  OCR fixtures' letter and two-column text, one stored upside down (no EXIF), one warped by `CIPerspectiveTransform`
+  into a skewed quadrilateral on a dark 2000 × 2000 "desk", a white sheet; selected shuffled. Asserted: one `Brief 1
+  (scan).pdf`, note "3 pages · 1 blank removed · searchable", one batch item with the four inputs in natural order,
+  pages A4 wide, page order by their words, the turned page reads heading → footer and Vision finds it upright, the
+  photographed page is A4-shaped after the crop (not square) with ≥ 95 % word recall (measured 100 %), PDFKit
+  `findString` hits, Undo trashes the PDF only. Also: EXIF orientation 3 alone, a scanned PDF with a page at /Rotate 180
+  plus a photo (name order across both), corner detection within 3 % of the drawn corners, nothing found on a flat scan
+  or a white sheet, upside-down detection both ways, the order rule with injected times and with real EXIF, offers.
+- **Open:** sideways (90°) detection, per-page auto-crop of flatbed scans with a dark lid border, a "keep colour /
+  greyscale" choice (grey would halve the size), deskewing small angles on flatbed scans, PDF/A.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

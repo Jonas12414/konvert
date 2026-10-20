@@ -199,16 +199,20 @@ enum UISnapshot {
 
     static func render(into folder: URL) {
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
-        let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map(\.name)
-        let pdfTools = ToolRegistry.shared.tools(forTypes: [.pdf]).map(\.name)
-        let pngTools = ToolRegistry.shared.tools(forTypes: [.png]).map(\.name)
-        let tiffTools = ToolRegistry.shared.tools(forTypes: [.tiff]).map(\.name)
+        // One file: the labels the app's wheel shows for one ("Scan → searchable PDF", T17v).
+        let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map { $0.label(for: 1) }
+        let pdfTools = ToolRegistry.shared.tools(forTypes: [.pdf]).map { $0.label(for: 1) }
+        let pngTools = ToolRegistry.shared.tools(forTypes: [.png]).map { $0.label(for: 1) }
+        let tiffTools = ToolRegistry.shared.tools(forTypes: [.tiff]).map { $0.label(for: 1) }
         let video = realWheel("mov")
         // T17p: what one video gets on the ⇧⌥ wheel (Trim… only for one file; size checks aside).
         let videoTools = ToolRegistry.shared.tools.filter { $0.applies(to: .video) }.map(\.name)
         // T17s: three photos on disk: the batch tools plus Rename… (one window for all of them); a text file gets only it.
         let photosTools = ToolRegistry.shared.tools
-            .filter { (!$0.isInteractive || $0.opensForSelection) && $0.applies(to: .image(.jpg)) }.map(\.name)
+            .filter { (!$0.isInteractive || $0.opensForSelection) && $0.applies(to: .image(.jpg)) }.map { $0.label(for: 3) }
+        // T17v: four photographed pages of a letter (the same slices as three photos).
+        let scanTools = ToolRegistry.shared.tools
+            .filter { (!$0.isInteractive || $0.opensForSelection) && $0.applies(to: .image(.jpg)) }.map { $0.label(for: 4) }
         let cases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?, pending: Int?)] = [
             ("1-image-10-slices-jpg-armed", images, "1 file", [:], 0, nil),
             ("2-promise-11-slices-two-rings", images.prefix(6) + ["JPEG 2000"] + images.suffix(4), "1 file", [:], 6, nil),
@@ -245,6 +249,10 @@ enum UISnapshot {
             ("29-tools-pdf-extract-images-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Extract images"), nil),
             ("30-tools-3-photos-rename-armed", photosTools, "Tools · 3 files", [:], photosTools.firstIndex(of: "Rename…"), nil),
             ("31-tools-text-rename-armed", ["Rename…"], "Tools · 1 file", [:], 0, nil),
+            ("32-tools-4-photos-scan-pdf-armed", scanTools, "Tools · 4 files", [:],
+             scanTools.firstIndex(of: ScanPDFTool().label(for: 4)), nil),
+            ("33-tools-photo-scan-pdf-armed", photoTools, "Tools · 1 file", [:],
+             photoTools.firstIndex(of: ScanPDFTool().label(for: 1)), nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
@@ -335,6 +343,8 @@ enum UISnapshot {
             ("toast-pdf-no-blanks-undo", "Scan 2026-10-20 (no blanks).pdf · removed 4 of 12 pages · 1.8 MB", .done, .reveal, true),
             ("toast-pdf-split-undo", "Vertrag pages · 3.1 MB", .done, .reveal, true),
             ("toast-pdf-extract-images-undo", "Katalog images · 12 images · 8.4 MB", .done, .reveal, true),
+            // T17v: four photos of a letter → one searchable PDF, one Undo.
+            ("toast-scan-pdf-undo", "Brief 1 (scan).pdf · 4 pages · 1 blank removed · searchable · 1.4 MB", .done, .reveal, true),
         ]
         for toast in undoToasts {
             writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),

@@ -144,7 +144,7 @@ final class AppModel {
         let registry = registry
         let ids = tools.map(\.id)
         return WheelContent(
-            labels: tools.map(\.name),
+            labels: tools.map { $0.label(for: count) },
             caption: count == 1 ? "Tools · 1 file" : "Tools · \(count) files",
             onDrop: { [weak self] index, urls in self?.run(tools[index], on: urls) },
             onPromiseDrop: { [weak self] index, receivers in self?.receive(receivers, tool: tools[index]) },
@@ -268,7 +268,8 @@ final class AppModel {
     /// The same for a tool: results go to ~/Downloads (Read QR only copies text).
     private func receive(_ receivers: [NSFilePromiseReceiver], tool: any Tool) {
         guard let drop = promisedDrop(receivers, label: tool.id) else { return }
-        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: drop.promisedCount == 1)
+        let options = conversionOptions(quality: Prefs.toolQuality,
+                                        reportingProgress: drop.promisedCount == 1 || tool.combinesSelection)
         let registry = registry
         startJob { [weak self] in
             let result = await drop.run(tool, registry: registry, into: PromisedDrop.downloadsFolder, options: options,
@@ -313,7 +314,7 @@ final class AppModel {
         // Trim… and Rename… ask first: their window, then the export runs like any tool (toast, Undo, history).
         if tool.isInteractive { return tool.opensForSelection ? openRename(urls) : openTrim(urls[0], tool: tool) }
         showWorking(Self.workingLabel(urls.count, tool))
-        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1)
+        let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1 || tool.combinesSelection)
         let registry = registry
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
@@ -400,7 +401,8 @@ final class AppModel {
     }
 
     private nonisolated static func workingLabel(_ count: Int, _ tool: any Tool) -> String {
-        count == 1 ? "\(tool.name)…" : "\(tool.name): \(count) files…"
+        if tool.combinesSelection { return count == 1 ? "\(tool.label(for: 1))…" : "\(tool.name): \(count) files into one…" }
+        return count == 1 ? "\(tool.name)…" : "\(tool.name): \(count) files…"
     }
 
     /// Only a single conversion (or a combine) reports a meaningful percentage.
@@ -409,7 +411,7 @@ final class AppModel {
         let report: @Sendable (Double) -> Void = { value in
             Task { @MainActor in toast.progress(value) }
         }
-        return ConversionOptions(quality: quality, progress: reportingProgress ? report : nil)
+        return ConversionOptions(quality: quality, progress: reportingProgress ? report : nil, scanCleanup: Prefs.scanCleanup)
     }
 
     // MARK: results
@@ -525,7 +527,9 @@ final class AppModel {
         Log.rules.notice("\(rule.title, privacy: .public): running on \(files.count) file(s) in \(rule.folder, privacy: .public)")
         showWorking(Self.ruleWorkingLabel(rule, files), escapeCancels: false)
         let quality = Format.with(id: rule.action.id).map(Prefs.quality(for:)) ?? Prefs.toolQuality
-        let options = conversionOptions(quality: quality, reportingProgress: files.count == 1)
+        // Scans → searchable PDF makes one file of the batch: its progress means something.
+        let options = conversionOptions(quality: quality,
+                                        reportingProgress: files.count == 1 || rule.action.id == ScanPDFTool.toolID)
         let (engine, registry, parallel) = (engine, registry, Self.maxParallel)
         let work = Task.detached(priority: .utility) {
             await RuleRunner.run(rule, on: files, engine: engine, registry: registry, trash: WorkspaceTrash(),
