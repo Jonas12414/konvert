@@ -59,6 +59,21 @@ enum Prefs {
 
     /// Only the image tools (resize, rotate, strip metadata) use a quality; video tools pick bit rates themselves.
     static var toolQuality: Double { photoQuality }
+
+    /// T17s: the Rename… window opens with the last spec that renamed something (template, fields, extension, order);
+    /// "Add “ 2”" isn't remembered.
+    static let renameSpecKey = "renameSpec"
+    static var renameSpec: RenameSpec {
+        get {
+            UserDefaults.standard.data(forKey: renameSpecKey).flatMap { try? JSONDecoder().decode(RenameSpec.self, from: $0) }
+                ?? RenameSpec()
+        }
+        set {
+            var spec = newValue
+            spec.numberConflicts = false
+            UserDefaults.standard.set(try? JSONEncoder().encode(spec), forKey: renameSpecKey)
+        }
+    }
 }
 
 extension ModifierKeys {

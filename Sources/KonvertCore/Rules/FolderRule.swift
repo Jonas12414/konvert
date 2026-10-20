@@ -27,10 +27,13 @@ public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
     public var original: Original
     /// Whole seconds: "Date Added" has no fractions.
     public var created: Date
+    /// T17s: the template of a Rename action ("Scan {date} {n:2}", `RenameActions`). The files are renamed in place:
+    /// output and original don't apply.
+    public var renameTemplate: String?
 
     public init(id: UUID = UUID(), folder: URL, filter: RuleFilter = RuleFilter(), action: HistoryEntry.Action,
                 output: RuleOutput = .nextToOriginal, isEnabled: Bool = true, onlyNewFiles: Bool = true,
-                original: Original = .keep, created: Date = Date()) {
+                original: Original = .keep, created: Date = Date(), renameTemplate: String? = nil) {
         self.id = id
         self.folder = RulePaths.canonical(folder).path
         self.filter = filter
@@ -40,6 +43,19 @@ public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
         self.onlyNewFiles = onlyNewFiles
         self.original = original
         self.created = Date(timeIntervalSince1970: created.timeIntervalSince1970.rounded(.down))
+        self.renameTemplate = renameTemplate
+    }
+
+    /// A Rename rule (T17s).
+    public var renames: Bool { RuleActions.isRename(action) }
+
+    /// What a Rename rule does: its template, counting by date taken; a name that's taken gets the next free number
+    /// (`{n}`) or Finder's " 2". The extension stays.
+    public var renameSpec: RenameSpec? {
+        guard renames, let renameTemplate else { return nil }
+        var spec = RenameSpec.template(renameTemplate, sort: .date)
+        spec.numberConflicts = true
+        return spec
     }
 
     public var folderURL: URL { URL(fileURLWithPath: folder, isDirectory: true) }
@@ -52,14 +68,16 @@ public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
-    /// "HEIC → JPG", "Screenshot* · PNG → Compress".
-    public var title: String { "\(filter.summary) → \(action.name)" }
+    /// "HEIC → JPG", "Screenshot* · PNG → Compress", "Scan* → Rename “Scan {date} {n:2}”".
+    public var title: String {
+        renames ? "\(filter.summary) → Rename “\(renameTemplate ?? "")”" : "\(filter.summary) → \(action.name)"
+    }
 
     /// "~/Downloads", "~/Desktop · into Converted/ · original to the Trash".
     public var detail: String {
         var parts = [RulePaths.abbreviated(folderURL)]
-        if case .subfolder(let name) = output { parts.append("into \(name)/") }
-        if original == .trash { parts.append("original to the Trash") }
+        if case .subfolder(let name) = output, !renames { parts.append("into \(name)/") }
+        if original == .trash, !renames { parts.append("original to the Trash") }
         if !isEnabled { parts.append("off") }
         return parts.joined(separator: " · ")
     }
@@ -68,6 +86,12 @@ public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
     public func problem(registry: ToolRegistry = .shared) -> String? {
         guard folder.hasPrefix("/"), folder != "/" else { return "Choose a folder" }
         if let problem = RuleActions.problem(action, registry: registry) { return problem }
+        if renames {
+            guard let spec = renameSpec, !(renameTemplate ?? "").trimmingCharacters(in: .whitespaces).isEmpty else {
+                return "Type a rename template, e.g. Scan {date} {n:2}"
+            }
+            if let problem = spec.problem { return problem }
+        }
         if case .subfolder(let name) = output, let problem = RuleOutput.problem(subfolder: name) { return problem }
         if let problem = filter.problem { return problem }
         return nil
@@ -233,7 +257,15 @@ public enum RuleActions {
         registry.tools.filter { !textOnlyTools.contains($0.id) && !$0.isInteractive }
     }
 
+    /// T17s: rename the new files with a template (`FolderRule.renameTemplate`), in place.
+    public static let rename = HistoryEntry.Action(kind: .tool, id: RenameTool.toolID, name: "Rename")
+
+    public static func isRename(_ action: HistoryEntry.Action) -> Bool {
+        action.kind == .tool && action.id == RenameTool.toolID
+    }
+
     public static func problem(_ action: HistoryEntry.Action, registry: ToolRegistry = .shared) -> String? {
+        if isRename(action) { return nil }
         switch action.kind {
         case .format:
             guard let format = Format.with(id: action.id) else { return "Unknown format \(action.id)" }

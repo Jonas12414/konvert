@@ -27,6 +27,8 @@ final class AppModel {
     @ObservationIgnored private let toast = ToastController()
     /// Trim… (T17p): one window at a time.
     @ObservationIgnored private let trimWindow = TrimWindowController()
+    /// Rename… (T17s): one window at a time, for the whole selection.
+    @ObservationIgnored private let renameWindow = RenameWindowController()
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
     /// Jobs a folder rule started: they don't take Esc from the app in front (nobody asked for them just now).
     @ObservationIgnored private var ruleJobs: Set<UUID> = []
@@ -302,8 +304,8 @@ final class AppModel {
 
     func run(_ tool: any Tool, on urls: [URL]) {
         guard !urls.isEmpty else { return }
-        // Trim… asks first: the trim window, then the export runs like any tool (toast, Undo, history).
-        if tool.isInteractive { return openTrim(urls[0], tool: tool) }
+        // Trim… and Rename… ask first: their window, then the export runs like any tool (toast, Undo, history).
+        if tool.isInteractive { return tool.opensForSelection ? openRename(urls) : openTrim(urls[0], tool: tool) }
         showWorking(Self.workingLabel(urls.count, tool))
         let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1)
         let registry = registry
@@ -338,6 +340,50 @@ final class AppModel {
         startJob { [weak self] in
             let result = await registry.runAll(tool, on: [url], options: options, maxParallel: 1)
             self?.finish(result, action: .tool(tool), toolID: tool.id)
+        }
+    }
+
+    // MARK: Rename… (T17s)
+
+    private func openRename(_ urls: [URL]) {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.renameWindow.show(urls, spec: Prefs.renameSpec) { [weak self] moves, spec in
+                self?.applyRename(moves, spec: spec)
+            }
+            Log.convert.notice("rename window: \(urls.count) item(s)")
+        }
+    }
+
+    /// The window's Rename: all of it or nothing (`RenameBatch` renames back on a failure), one history entry, a toast
+    /// with Undo (⌘Z too) that renames everything back.
+    private func applyRename(_ moves: [RenameMove], spec: RenameSpec) {
+        Prefs.renameSpec = spec
+        Log.convert.notice("rename: \(moves.count) item(s), \(spec.summary, privacy: .public)")
+        let history = history
+        Task { [weak self] in
+            let (outcome, entry) = await Task.detached(priority: .userInitiated) {
+                let outcome = RenameBatch.apply(moves)
+                return (outcome, RenameBatch.entry(moves, outcome: outcome))
+            }.value
+            guard let self else { return }
+            if let error = outcome.error {
+                Log.convert.error("rename: \(error, privacy: .public)")
+                self.toast.show(error, style: .failed)
+                NSSound.beep()
+            } else {
+                let renamed = outcome.done.map(\.move.to)
+                self.toast.show(outcome.toast, style: .done,
+                                onClick: { NSWorkspace.shared.activateFileViewerSelecting(renamed) },
+                                onUndo: { [weak self] in Task { await self?.undo([entry]) } })
+                if Prefs.playSound { NSSound(named: "Pop")?.play() }
+            }
+            guard Prefs.historyEnabled else { return }
+            do {
+                self.updateRuns(try await history.append([entry]))
+            } catch {
+                Log.convert.error("history: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

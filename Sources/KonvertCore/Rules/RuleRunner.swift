@@ -30,6 +30,12 @@ public struct RuleRun: Sendable {
     public var toast: String? {
         let made = result.outputs.count
         let folder = rule.folderURL.lastPathComponent
+        if rule.renames, result.errors.isEmpty, made > 0 {
+            // "Renamed 3 PDFs in Scans", "Renamed scan.pdf → Scan 2026-10-20 01.pdf in Scans".
+            let renamed = inputs.filter { input in result.items.contains { $0.inputs.contains(input) && !$0.outputs.isEmpty } }
+            return made == 1 ? "Renamed \(renamed.first?.lastPathComponent ?? "1 file") → \(result.outputs[0].lastPathComponent) in \(folder)"
+                : "Renamed \(Self.describe(renamed)) in \(folder)"
+        }
         if let error = result.errors.first {
             let prefix = made == 0 ? "" : "\(made) done, \(result.errors.count) failed: "
             return "\(folder) rule: \(prefix)\(error)"
@@ -92,6 +98,7 @@ public enum RuleRunner {
         batch: UUID = UUID(),
         now: @Sendable () -> Date = { Date() }
     ) async -> RuleRun {
+        if let spec = rule.renameSpec { return await rename(rule, inputs, spec: spec, batch: batch, time: now()) }
         let directory = rule.outputDirectory
         var result: BatchResult
         if case .subfolder = rule.output, let error = makeFolder(directory) {
@@ -156,6 +163,56 @@ public enum RuleRunner {
             return await registry.runAll(tool, on: inputs, options: options, into: directory, maxParallel: maxParallel,
                                          helper: helper)
         }
+    }
+
+    /// A Rename rule (T17s): each file in place, in date order. With `{n}` in the template a file takes the next number
+    /// whose name is free (a later scan becomes "Scan 2026-10-20 03", not "Scan 2026-10-20 01 2"); without it, a name
+    /// that's taken gets Finder's " 2". One history entry for the run, which Undo renames back. Never overwrites.
+    static func rename(_ rule: FolderRule, _ inputs: [URL], spec: RenameSpec, batch: UUID, time: Date) async -> RuleRun {
+        let counting = (try? RenameTemplate(spec.template))?.usesCounter ?? false
+        let ordered = RenamePlan.sorted(await RenameItem.load(inputs, dates: spec.needsDates), by: spec.sort)
+        var result = BatchResult()
+        var renamed: [HistoryEntry.Renamed] = []
+        var counter = spec.start
+        for item in ordered {
+            guard !Task.isCancelled else {
+                result.cancelled += 1
+                result.items.append(BatchItem(inputs: [item.url], status: .cancelled))
+                continue
+            }
+            var plan: RenamePlan
+            var single = spec
+            single.numberConflicts = !counting
+            repeat {
+                single.start = counter
+                plan = RenamePlan.make([item], spec: single)
+                if counting, plan.conflicts > 0 { counter += 1 } else { break }
+            } while counter < spec.start + 10_000
+            if counting { counter += 1 }
+            let row = plan.rows[0]
+            if let problem = row.problem {
+                let message = "\(item.name): \(problem.text)"
+                result.errors.append(message)
+                result.items.append(BatchItem(inputs: [item.url], status: .failed(message)))
+            } else if !row.isChange {
+                result.skipped.append("\(item.name) already has that name")
+                result.items.append(BatchItem(inputs: [item.url], status: .skipped("already has that name")))
+            } else {
+                let outcome = RenameBatch.apply(plan.moves)
+                if let error = outcome.error {
+                    result.errors.append(error)
+                    result.items.append(BatchItem(inputs: [item.url], status: .failed(error)))
+                } else {
+                    result.outputs.append(row.target)
+                    result.items.append(BatchItem(inputs: [item.url], outputs: [row.target], status: .ok))
+                    renamed += outcome.done.map { HistoryEntry.Renamed(from: $0.move.from.path, to: $0.move.to.path, file: $0.file) }
+                }
+            }
+        }
+        let entry = HistoryEntry(time: time, batch: batch, action: rule.action, inputs: ordered.map(\.url.path),
+                                 result: result.errors.isEmpty ? (result.cancelled > 0 ? .cancelled : .ok) : .failed,
+                                 message: result.errors.first, renamed: renamed, rule: rule.id)
+        return RuleRun(rule: rule, inputs: inputs, result: result, entries: [entry], trashed: [], trashError: nil)
     }
 
     /// Makes the rule's subfolder; the message when that fails.

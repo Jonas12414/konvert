@@ -206,6 +206,9 @@ enum UISnapshot {
         let video = realWheel("mov")
         // T17p: what one video gets on the ⇧⌥ wheel (Trim… only for one file; size checks aside).
         let videoTools = ToolRegistry.shared.tools.filter { $0.applies(to: .video) }.map(\.name)
+        // T17s: three photos on disk: the batch tools plus Rename… (one window for all of them); a text file gets only it.
+        let photosTools = ToolRegistry.shared.tools
+            .filter { (!$0.isInteractive || $0.opensForSelection) && $0.applies(to: .image(.jpg)) }.map(\.name)
         let cases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?, pending: Int?)] = [
             ("1-image-10-slices-jpg-armed", images, "1 file", [:], 0, nil),
             ("2-promise-11-slices-two-rings", images.prefix(6) + ["JPEG 2000"] + images.suffix(4), "1 file", [:], 6, nil),
@@ -240,6 +243,8 @@ enum UISnapshot {
             ("27-tools-pdf-split-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Split pages"), nil),
             ("28-tools-pdf-remove-blank-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Remove blank pages"), nil),
             ("29-tools-pdf-extract-images-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Extract images"), nil),
+            ("30-tools-3-photos-rename-armed", photosTools, "Tools · 3 files", [:], photosTools.firstIndex(of: "Rename…"), nil),
+            ("31-tools-text-rename-armed", ["Rename…"], "Tools · 1 file", [:], 0, nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
@@ -308,6 +313,12 @@ enum UISnapshot {
         leftAlone.skipped = [.init(name: "IMG_2041.jpg", reason: "changed since")]
         var nothing = UndoReport()
         nothing.skipped = [.init(name: "IMG_2041.jpg", reason: "moved or deleted since")]
+        // T17s: Rename… and its Undo.
+        var renamedBack = UndoReport()
+        renamedBack.renamedBack = photos
+        var renamedBackPartly = UndoReport()
+        renamedBackPartly.renamedBack = Array(photos.dropFirst())
+        renamedBackPartly.skipped = [.init(name: "2026-10-12 Lisbon 02.jpg", reason: "not renamed back: “IMG_2042.JPG” is taken")]
         let undoToasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?, undo: Bool)] = [
             ("toast-done-undo", "IMG_2041.jpg · 2.4 MB", .done, .reveal, true),
             ("toast-batch-undo", "40 files → JPG · 96.3 MB", .done, .reveal, true),
@@ -315,6 +326,11 @@ enum UISnapshot {
             ("toast-undone", undone.toast, .done, nil, false),
             ("toast-undo-left-alone", leftAlone.toast, .info, nil, false),
             ("toast-undo-nothing", nothing.toast, .info, nil, false),
+            ("toast-rename-undo", "Renamed 40 files", .done, .reveal, true),
+            ("toast-rename-one-undo", "Renamed IMG_2041.JPG → 2026-10-11 Lisbon 01.jpg", .done, .reveal, true),
+            ("toast-rename-undone", renamedBack.toast, .done, nil, false),
+            ("toast-rename-undo-left-alone", renamedBackPartly.toast, .info, nil, false),
+            ("toast-rename-rule-undo", "Renamed scan_0003.pdf → Scan 2026-10-15 03.pdf in Scans", .done, .reveal, true),
             // T17q: the page tools' results, with Undo (a folder goes to the Trash as a whole).
             ("toast-pdf-no-blanks-undo", "Scan 2026-10-20 (no blanks).pdf · removed 4 of 12 pages · 1.8 MB", .done, .reveal, true),
             ("toast-pdf-split-undo", "Vertrag pages · 3.1 MB", .done, .reveal, true),
@@ -336,6 +352,109 @@ enum UISnapshot {
         write(settings, to: folder, as: "settings-ways-in")
         writeRules(to: folder)
         writeTrim(to: folder)
+        writeRename(to: folder)
+    }
+
+    // MARK: Rename… window (T17s)
+
+    /// A JPEG with this EXIF DateTimeOriginal ("2026:10:12 18:41:07"), for the snapshot's generated photos.
+    private static func exifPhoto(_ url: URL, taken: String, hue: CGFloat) throws {
+        guard let context = CGContext(data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw ConversionError.encodeFailed("JPEG") }
+        context.setFillColor(NSColor(hue: hue, saturation: 0.6, brightness: 0.9, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        let properties: [CFString: Any] = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: taken]]
+        CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw ConversionError.encodeFailed("JPEG") }
+    }
+
+    /// The Rename… window on generated files in a temp folder (never Jonas's): holiday photos with EXIF dates and a
+    /// name that's taken (red, then numbered), find & replace with a regex, case, and a batch from two folders.
+    /// `rename-preview.txt` lists each plan; `rename-undo.txt` renames the photos for real (in the temp folder) through
+    /// `RenameBatch`, logs the entry into a temp history and undoes it.
+    private static func writeRename(to folder: URL) {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("konvert-rename-snapshot-\(UUID().uuidString)")
+        let trip = work.appendingPathComponent("Lisbon trip", isDirectory: true)
+        let scans = work.appendingPathComponent("Scans", isDirectory: true)
+        let done = Done()
+        var lines: [String] = []
+        func describe(_ name: String, _ plan: RenamePlan) {
+            lines.append("== \(name)")
+            for row in plan.rows {
+                let mark = row.problem.map { "  ✗ \($0.text)" } ?? (row.numbered ? "  (numbered)" : "")
+                lines.append("\(row.oldName) → \(row.isChange ? row.newName : "(unchanged)")  [\(row.item.dateSource.rawValue)]\(mark)")
+            }
+            lines.append(plan.status + (plan.canRename ? " · Rename enabled" : " · Rename disabled"))
+        }
+        func shoot(_ session: RenameSession, _ name: String) {
+            describe(name, session.plan)
+            writeHosted(RenameView(session: session), to: folder, as: name)
+        }
+        Task { @MainActor in
+            defer { done.value = true }
+            do {
+                for dir in [trip, scans] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+                let photos = [("IMG_2043.JPG", "2026:10:12 19:02:44"), ("IMG_2041.JPG", "2026:10:11 09:05:00"),
+                              ("IMG_2042.JPG", "2026:10:12 18:41:07"), ("IMG_2044.JPG", "2026:10:13 11:20:31")]
+                for (index, (name, taken)) in photos.enumerated() {
+                    try exifPhoto(trip.appendingPathComponent(name), taken: taken, hue: CGFloat(index) / 5)
+                }
+                // Not part of the batch, and the name the second photo wants.
+                try exifPhoto(trip.appendingPathComponent("2026-10-12 Lisbon 02.jpg"), taken: "2026:10:12 08:00:00", hue: 0.9)
+                for name in ["scan_rechnung_OKT  2026.pdf", "my_HOLIDAY notes.txt", "Meeting_notes_final_FINAL.txt"] {
+                    try Data("generated".utf8).write(to: scans.appendingPathComponent(name))
+                }
+                let photoURLs = photos.map { trip.appendingPathComponent($0.0) }
+                var spec = RenameSpec.template("{date:yyyy-MM-dd} Lisbon {n:2}", sort: .date)
+                spec.fileExtension = .lowercase
+                let session = await RenameSession.load(photoURLs, spec: spec)
+                shoot(session, "rename-template-conflict")
+                session.spec.numberConflicts = true
+                shoot(session, "rename-template-numbered")
+                let replace = await RenameSession.load(photoURLs, spec: .replace(#"IMG_(\d+)"#, with: "Lisbon $1", regex: true))
+                replace.spec.fileExtension = .change("jpeg")
+                shoot(replace, "rename-replace-regex")
+                let scanURLs = ["scan_rechnung_OKT  2026.pdf", "my_HOLIDAY notes.txt", "Meeting_notes_final_FINAL.txt"]
+                    .map { scans.appendingPathComponent($0) }
+                shoot(await RenameSession.load(scanURLs, spec: .changeCase(.title, trimSpaces: true, underscoresToSpaces: true)),
+                      "rename-case-title")
+                var invalid = RenameSpec.template("{name} {time:HH:mm}")
+                invalid.sort = .selection
+                shoot(await RenameSession.load(Array(scanURLs.prefix(2)), spec: invalid), "rename-invalid")
+                var cross = RenameSpec.template("{folder} {n:3}", sort: .selection)
+                cross.fileExtension = .lowercase
+                shoot(await RenameSession.load([photoURLs[0], scanURLs[0], photoURLs[1]], spec: cross), "rename-cross-folder")
+
+                // For real, in the temp folder: rename, log, undo.
+                var undoLines: [String] = []
+                func listing() -> String {
+                    ((try? FileManager.default.contentsOfDirectory(atPath: trip.path)) ?? []).sorted().joined(separator: ", ")
+                }
+                undoLines.append("before:  " + listing())
+                let plan = session.plan
+                let outcome = RenameBatch.apply(plan.moves)
+                let entry = RenameBatch.entry(plan.moves, outcome: outcome)
+                undoLines.append("rename:  \(outcome.toast)\(outcome.error.map { " (\($0))" } ?? "")")
+                undoLines.append("after:   " + listing())
+                let log = HistoryLog(file: work.appendingPathComponent("history.jsonl"))
+                let runs = HistoryRun.runs(try await log.append([entry]))
+                undoLines.append("history: \(runs.first?.menuTitle(now: Date()) ?? "-") · canUndo \(runs.first?.canUndo ?? false)")
+                let report = await HistoryUndo.undo(runs.first?.entries ?? [], trash: RenameSnapshotTrash())
+                undoLines.append("undo:    \(report.toast)")
+                undoLines.append("after:   " + listing())
+                try (undoLines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("rename-undo.txt"),
+                                                                     atomically: true, encoding: .utf8)
+            } catch {
+                lines.append("FAILED: \(error.localizedDescription)")
+            }
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while !done.value, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        try? (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("rename-preview.txt"),
+                                                         atomically: true, encoding: .utf8)
     }
 
     // MARK: Trim window (T17p)
@@ -512,6 +631,11 @@ enum UISnapshot {
                     as: "rule-editor-screenshots-trash")
         writeHosted(RuleEditor(draft: RuleDraft(nil, isNew: true), onSave: { _ in }, onCancel: {}), to: folder,
                     as: "rule-editor-blank")
+        // T17s: a Rename rule (scans → "Scan {date} {n:2}"): the template and an example instead of output/afterwards.
+        let renameRule = FolderRule(folder: URL(fileURLWithPath: "/Users/you/Scans"), filter: RuleFilter(kinds: [.pdfs], namePattern: "scan*"),
+                                    action: RuleActions.rename, created: rules[0].created, renameTemplate: "Scan {date} {n:2}")
+        writeHosted(RuleEditor(draft: RuleDraft(renameRule, isNew: false), onSave: { _ in }, onCancel: {}), to: folder,
+                    as: "rule-editor-rename")
 
         let states: [(name: String, title: String)] = [
             ("menu-rules-active", RulesMenu.title(active: 2, pausedByUser: false, powerPause: nil)),
@@ -646,5 +770,12 @@ private struct MenuDrawing: View {
         .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.2)))
         .shadow(radius: 6)
+    }
+}
+
+/// Undo of a rename never reaches the Trash; this one says so if it ever did.
+private struct RenameSnapshotTrash: TrashCan {
+    func recycle(_ urls: [URL]) async -> TrashResult {
+        TrashResult(moved: [:], error: "the rename snapshot never trashes anything")
     }
 }

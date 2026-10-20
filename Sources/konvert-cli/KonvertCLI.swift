@@ -20,7 +20,7 @@ import PDFKit
 ///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
 ///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
 ///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
-///   konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+///   konvert-cli watch <folder> (--to <format> | --tool <id> | --rename 'Scan {date} {n:2}') [--ext heic,heif] [--name 'Screenshot*']
 ///                     [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
 ///                                               a folder rule (T17o) in this process: the same watcher, settle wait,
 ///                                               loop guard and runner as the app, one line per run; no history, and
@@ -31,6 +31,14 @@ import PDFKit
 ///                                               at or before --in, --exact = re-encode, starts on the frame. Prints the
 ///                                               result path, then where it really starts and ends.
 ///   (speed: konvert-cli tool speed-0.5x|speed-1.5x|speed-2x <file>)
+///   konvert-cli rename <file-or-folder>... --template '{date} Lisbon {n:2}' [--start 1] [--sort name|date|selection]
+///                     | --find <text> --replace <text> [--regex] [--case-sensitive]
+///                     | --case lower|upper|title|sentence [--trim] [--underscores]
+///                     [--ext keep|lower|<new>] [--number-conflicts] [--locale de_DE] [--dry-run] [--json]
+///                                               Rename… (T17s) without the window: the preview table (old → new, conflicts
+///                                               and invalid names marked), then the renames unless --dry-run. Refuses
+///                                               while anything conflicts; never overwrites. No history (only the app
+///                                               writes it).
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -51,6 +59,7 @@ struct KonvertCLI {
             case "promised": try await promised(args)
             case "watch": try await watch(args)
             case "trim": try await trim(args)
+            case "rename": try await rename(args)
             default: usage()
             }
         } catch {
@@ -114,6 +123,111 @@ struct KonvertCLI {
                 printJSON(.failure(error, ms: millis(since: start)))
             }
         }
+    }
+
+    /// `rename`: the Rename… window's preview and Rename, from the command line (same `RenamePlan`, same `RenameBatch`).
+    static func rename(_ args: [String]) async throws {
+        var rest = args
+        let usage = "rename <file>... (--template '…' | --find <text> --replace <text> | --case lower|upper|title|sentence) "
+            + "[--ext keep|lower|<new>] [--number-conflicts] [--dry-run] [--json]"
+        var spec = RenameSpec()
+        if let template = take("--template", from: &rest) {
+            spec.mode = .template
+            spec.template = template
+        } else if let find = take("--find", from: &rest) {
+            spec.mode = .replace
+            spec.find = find
+            spec.replacement = take("--replace", from: &rest) ?? ""
+        } else if let letterCase = take("--case", from: &rest) {
+            spec.mode = .changeCase
+            guard let parsed = RenameSpec.LetterCase(rawValue: letterCase.lowercased()) else { throw CLIError(usage) }
+            spec.letterCase = parsed
+        } else if takeFlag("--trim", from: &rest) || takeFlag("--underscores", from: &rest) {
+            // --trim / --underscores alone: case mode with the letters unchanged.
+            spec.mode = .changeCase
+            rest = args
+        } else {
+            throw CLIError(usage)
+        }
+        if let start = take("--start", from: &rest) {
+            guard let value = Int(start), value >= 0 else { throw CLIError("--start takes a number ≥ 0") }
+            spec.start = value
+        }
+        if let sort = take("--sort", from: &rest) {
+            guard let value = RenameSpec.Sort(rawValue: sort) else { throw CLIError("--sort name|date|selection") }
+            spec.sort = value
+        }
+        spec.regex = takeFlag("--regex", from: &rest)
+        spec.caseSensitive = takeFlag("--case-sensitive", from: &rest)
+        spec.trimSpaces = takeFlag("--trim", from: &rest)
+        spec.underscoresToSpaces = takeFlag("--underscores", from: &rest)
+        spec.numberConflicts = takeFlag("--number-conflicts", from: &rest)
+        if let ext = take("--ext", from: &rest) {
+            spec.fileExtension = switch ext.lowercased() {
+            case "keep": .keep
+            case "lower", "lowercase": .lowercase
+            default: .change(ext)
+            }
+        }
+        let locale = take("--locale", from: &rest).map(Locale.init(identifier:)) ?? .current
+        let dryRun = takeFlag("--dry-run", from: &rest)
+        let json = takeFlag("--json", from: &rest)
+        if let flag = rest.first(where: { $0.hasPrefix("--") }) { throw CLIError("unknown option \(flag); \(usage)") }
+
+        let items = await RenameItem.load(try existingFiles(rest), dates: spec.needsDates)
+        let plan = RenamePlan.make(items, spec: spec, locale: locale)
+        let renamed: RenameOutcome? = !dryRun && plan.canRename ? RenameBatch.apply(plan.moves) : nil
+        if json {
+            let rows: [[String: Any]] = plan.rows.map { row in
+                var line: [String: Any] = ["from": row.item.url.path, "to": row.target.path, "changed": row.isChange,
+                                           "date": ISO8601DateFormatter().string(from: row.item.date),
+                                           "dateSource": row.item.dateSource.rawValue]
+                if let problem = row.problem { line["problem"] = problem.text }
+                if row.numbered { line["numbered"] = true }
+                return line
+            }
+            var result: [String: Any] = ["rows": rows, "canRename": plan.canRename, "status": plan.status, "dryRun": dryRun]
+            if let renamed { result["renamed"] = renamed.done.count; result["error"] = renamed.error }
+            let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+            print(String(decoding: data, as: UTF8.self))
+        } else {
+            print(previewTable(plan, locale: locale, dates: spec.needsDates))
+            if dryRun { print("dry run: nothing renamed") }
+            else if let renamed { print(renamed.toast) }
+        }
+        fflush(stdout)
+        if let error = renamed?.error ?? plan.error { throw CLIError(error) }
+        if !dryRun, !plan.canRename {
+            throw CLIError(plan.error ?? (plan.changes == 0 && plan.conflicts == 0 && plan.invalid == 0 ? "nothing to rename"
+                : "not renamed: resolve the marked names first (or --number-conflicts)"))
+        }
+    }
+
+    /// The preview as a table: old name → new name, the date and its source (when the template uses it or sorts by
+    /// it), and what's wrong. Several folders: the folder's name before each old name.
+    static func previewTable(_ plan: RenamePlan, locale: Locale, dates showDates: Bool) -> String {
+        let folders = Set(plan.rows.map(\.item.folder.path))
+        let old = plan.rows.map { folders.count > 1 ? "\($0.item.folder.lastPathComponent)/\($0.oldName)" : $0.oldName }
+        let width = min(48, old.map(\.count).max() ?? 0)
+        let newWidth = min(48, plan.rows.map(\.newName.count).max() ?? 0)
+        let dates = DateFormatter()
+        dates.locale = locale
+        dates.calendar = Calendar(identifier: .gregorian)
+        dates.dateFormat = "yyyy-MM-dd HH:mm"
+        func pad(_ text: String, _ width: Int) -> String { text + String(repeating: " ", count: max(0, width - text.count)) }
+        var lines: [String] = []
+        for (index, row) in plan.rows.enumerated() {
+            var line = pad(old[index], width) + "  →  " + pad(row.isChange ? row.newName : "(unchanged)", newWidth)
+            if showDates { line += "  \(dates.string(from: row.item.date)) \(row.item.dateSource.rawValue)" }
+            switch row.problem {
+            case .conflict(let reason)?: line += "  ✗ name taken: \(reason)"
+            case .invalid(let reason)?: line += "  ✗ invalid: \(reason)"
+            case nil: if row.numbered { line += "  (numbered: name was taken)" }
+            }
+            lines.append(line)
+        }
+        lines.append(plan.status)
+        return lines.joined(separator: "\n")
     }
 
     /// `trim`: the trim window's export, from the command line (same `MediaTrim` code, same naming).
@@ -372,14 +486,17 @@ struct KonvertCLI {
     static func watch(_ args: [String]) async throws {
         var rest = args
         let action: HistoryEntry.Action
-        if let id = take("--to", from: &rest) {
+        let renameTemplate = take("--rename", from: &rest)
+        if renameTemplate != nil {
+            action = RuleActions.rename
+        } else if let id = take("--to", from: &rest) {
             guard let format = Format.with(id: id) else { throw CLIError("unknown format \(id)") }
             action = .format(format)
         } else if let id = take("--tool", from: &rest) {
             guard let tool = registry.tool(id: id) else { throw CLIError("unknown tool \(id)") }
             action = .tool(tool)
         } else {
-            throw CLIError("watch needs --to <format> or --tool <id>")
+            throw CLIError("watch needs --to <format>, --tool <id> or --rename '<template>'")
         }
         let extensions = take("--ext", from: &rest).map(RuleFilter.extensions(from:)) ?? []
         let name = take("--name", from: &rest) ?? ""
@@ -402,7 +519,7 @@ struct KonvertCLI {
             }
         }
         let rule = FolderRule(folder: folder, filter: RuleFilter(extensions: extensions, namePattern: name), action: action,
-                              output: output, original: trashInto == nil ? .keep : .trash)
+                              output: output, original: trashInto == nil ? .keep : .trash, renameTemplate: renameTemplate)
         if let problem = rule.problem() { throw CLIError(problem) }
         let trash = FolderTrashCan(folder: trashInto ?? folder)
         let watcher = RuleWatcher(timing: RuleWatcher.Timing(quietPeriod: quiet),
@@ -477,9 +594,13 @@ struct KonvertCLI {
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
                konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
-               konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+               konvert-cli watch <folder> (--to <format> | --tool <id> | --rename '<template>') [--ext heic,heif] [--name 'Screenshot*']
                    [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
                konvert-cli trim <video-or-audio> --in <seconds> --out <seconds> [--exact] [--into <dir>] [--json]
+               konvert-cli rename <file>... (--template '{date} {n:2}' [--start 1] [--sort name|date|selection]
+                   | --find <text> --replace <text> [--regex] [--case-sensitive]
+                   | --case lower|upper|title|sentence [--trim] [--underscores])
+                   [--ext keep|lower|<new>] [--number-conflicts] [--locale de_DE] [--dry-run] [--json]
         """)
         exit(2)
     }

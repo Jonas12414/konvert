@@ -65,6 +65,20 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// A file Rename… renamed (T17s): its old and new path, and the renamed file as it was right after. Undo renames it
+    /// back while it's still that file and the old name is free.
+    public struct Renamed: Codable, Sendable, Equatable {
+        public var from: String
+        public var to: String
+        public var file: FileIdentity
+
+        public init(from: String, to: String, file: FileIdentity) {
+            self.from = from
+            self.to = to
+            self.file = file
+        }
+    }
+
     public var id: UUID
     public var time: Date
     public var batch: UUID
@@ -85,11 +99,13 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
     public var trashedInputs: [Trashed]
     /// The folder rule that ran this, if any (T17o); nil for a drop, a service or the menu-bar icon.
     public var rule: UUID?
+    /// Files Rename… renamed (T17s): the whole batch is one entry.
+    public var renamed: [Renamed]
 
     public init(id: UUID = UUID(), time: Date = Date(), batch: UUID, action: Action, inputs: [String],
                 outputs: [Output] = [], replaced: [Replaced] = [], result: Result, message: String? = nil,
                 place: String? = nil, promised: Bool = false, undone: Date? = nil, trashedInputs: [Trashed] = [],
-                rule: UUID? = nil) {
+                renamed: [Renamed] = [], rule: UUID? = nil) {
         self.id = id
         self.time = time
         self.batch = batch
@@ -103,12 +119,13 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         self.promised = promised
         self.undone = undone
         self.trashedInputs = trashedInputs
+        self.renamed = renamed
         self.rule = rule
     }
 
     enum CodingKeys: String, CodingKey {
         case id, time, batch, action, inputs, outputs, replaced, result, message, place, promised, undone
-        case trashedInputs = "trashed", rule
+        case trashedInputs = "trashed", rule, renamed
     }
 
     public init(from decoder: any Decoder) throws {
@@ -127,6 +144,7 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         undone = try container.decodeIfPresent(Date.self, forKey: .undone)
         trashedInputs = try container.decodeIfPresent([Trashed].self, forKey: .trashedInputs) ?? []
         rule = try container.decodeIfPresent(UUID.self, forKey: .rule)
+        renamed = try container.decodeIfPresent([Renamed].self, forKey: .renamed) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -146,10 +164,13 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         // Only rule runs carry these, so the lines of ordinary runs stay as they were.
         if !trashedInputs.isEmpty { try container.encode(trashedInputs, forKey: .trashedInputs) }
         try container.encodeIfPresent(rule, forKey: .rule)
+        if !renamed.isEmpty { try container.encode(renamed, forKey: .renamed) }
     }
 
-    /// Whether Undo has anything to act on: files made, or originals to put back.
-    public var isUndoable: Bool { undone == nil && (!outputs.isEmpty || !replaced.isEmpty || !trashedInputs.isEmpty) }
+    /// Whether Undo has anything to act on: files made, originals to put back, or names to give back.
+    public var isUndoable: Bool {
+        undone == nil && (!outputs.isEmpty || !replaced.isEmpty || !trashedInputs.isEmpty || !renamed.isEmpty)
+    }
 
     /// One entry per item of `result`, the outputs' identities read now (right after the run). Reads every output's
     /// metadata (and walks folders), so call it off the main thread.
@@ -251,9 +272,13 @@ public struct HistoryRun: Sendable, Equatable, Identifiable {
             .flatMap(\.inputs).map { URL(fileURLWithPath: $0) }
     }
 
-    /// What Reveal in Finder selects: the outputs, else (nothing made) the inputs. Not checked for existence.
+    /// What Reveal in Finder selects: the outputs (renamed files under their new names, or their old ones once undone),
+    /// else (nothing made) the inputs. Not checked for existence.
     public var revealCandidates: [URL] {
-        let outputs = entries.flatMap { $0.outputs.map(\.path) + $0.replaced.map(\.path) }
+        let outputs = entries.flatMap { (entry: HistoryEntry) -> [String] in
+            let renamed: [String] = entry.renamed.map { entry.undone == nil ? $0.to : $0.from }
+            return entry.outputs.map(\.path) + entry.replaced.map(\.path) + renamed
+        }
         let inputs = entries.filter { !$0.promised }.flatMap(\.inputs)
         return (outputs.isEmpty ? inputs : outputs).map { URL(fileURLWithPath: $0) }
     }

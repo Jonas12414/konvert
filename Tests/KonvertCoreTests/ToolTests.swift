@@ -157,8 +157,10 @@ enum ToolFixture {
         #expect(registry.tool(id: "nope") == nil)
     }
 
-    /// Images and PDFs end with Read QR and the three OCR tools.
-    static let textTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf"]
+    /// Images and PDFs end with Read QR and the three OCR tools; every file on disk then gets Rename… (T17s, not for
+    /// promised files: it opens a window).
+    static let textTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf", "rename"]
+    static let promisedTextTools = ["read-qr", "ocr-copy", "ocr-txt", "ocr-pdf"]
 
     @Test func offersToolsByKindAndSize() async throws {
         let dir = try Fixture.directory()
@@ -168,8 +170,8 @@ enum ToolFixture {
         let big = try Fixture.image(.jpg, name: "big", width: 3000, height: 2000, in: dir)
         #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"]
             + Self.textTools)
-        // The fullest wheel still fits one ring.
-        #expect(ids([big]).count <= 10)
+        // The fullest photo wheel: 11 slices since Rename… (T17s), so two rings.
+        #expect(ids([big]).count == 11)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
         // T17q's page tools: 13 slices, two rings (see PDFPageToolTests).
@@ -183,17 +185,18 @@ enum ToolFixture {
 
         let txt = dir.appendingPathComponent("notes.txt")
         try Data("hi".utf8).write(to: txt)
-        #expect(ids([txt]).isEmpty)
-        #expect(ids([small, txt]).isEmpty)
+        // Any file gets Rename… (T17s), nothing else.
+        #expect(ids([txt]) == ["rename"])
+        #expect(ids([small, txt]) == ["rename"])
         #expect(ids([]).isEmpty)
     }
 
     @Test func promisedTypesGetToolsWithoutAFile() {
         #expect(registry.tools(forTypes: [.jpeg]).map(\.id)
-            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"] + Self.textTools)
+            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"] + Self.promisedTextTools)
         #expect(registry.tools(forTypes: [.plainText]).isEmpty)
         #expect(registry.tools(forTypes: [.jpeg, .pdf]).map(\.id)
-            == ["compress", "rotate-right", "strip-metadata"] + Self.textTools)
+            == ["compress", "rotate-right", "strip-metadata"] + Self.promisedTextTools)
         if MediaConverter.available {
             // Trim… opens a window, so a promised clip (it only arrives at the drop) doesn't get it; Speed it does.
             #expect(registry.tools(forTypes: [.quickTimeMovie]).map(\.id)
