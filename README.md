@@ -10,7 +10,7 @@ the output goes next to the originals (files promised by Photos, Mail or Safari 
 
 1. **⇧-drag** (the main gesture). Hold ⇧ while you drag files or folders, in Finder or anywhere else. The format
    wheel appears at the cursor; drop on a slice. Hold ⇧⌥ for the tools wheel (compress, resize, rotate, strip
-   metadata, trim borders, read QR, OCR). Settings → Gesture can change ⇧ to ⇧⌃.
+   metadata, trim borders, read QR, OCR; for videos and audio also Trim… and Speed). Settings → Gesture can change ⇧ to ⇧⌃.
 2. **Right-click → Services** (Finder). Select files, right-click, open **Services** at the bottom of the menu (some
    macOS versions also list them under **Quick Actions**), then pick:
    - **Convert with Konvert…**: the format wheel opens at the mouse.
@@ -80,6 +80,23 @@ macOS reads the services from the app when it launches (Konvert calls `NSUpdateD
 /Applications and from a build started with `Scripts/run.sh` alike. If they're missing, run
 `/System/Library/CoreServices/pbs -update` and relaunch Finder (⌥-right-click Finder in the Dock → Relaunch). If they
 still don't appear, check that they're ticked in System Settings → Keyboard → Keyboard Shortcuts… → Services.
+
+### Trim a clip, change its speed
+
+- **Trim…** (⇧⌥ on one video or audio file: MOV, MP4, M4V, MP3, M4A, WAV, AIFF, FLAC) opens a small window: the clip
+  with a filmstrip (or the waveform of a sound file) and two yellow handles for the in and out points.
+  - Drag a handle, or click/drag in the strip to move the playhead. **←/→** step one frame, **⇧←/⇧→** one second,
+    **I** / **O** set the in / out point at the playhead, **Space** plays the selection, **Return** exports, **Esc**
+    cancels.
+  - **Fast (keyframe)** (the default) copies the clip without re-encoding: instant and lossless. It has to start on a
+    keyframe, so it may begin a little before your in point (an iPhone clip has one about every second); the dashed
+    line in the strip and the note under the toggle show where it really starts. The out point is kept.
+  - **Exact (re-encode)** starts and ends on the frames you chose. It re-encodes just the selection (H.264, or HEVC for
+    HEVC clips, at the original bit rate), which takes about as long as the selection plays.
+  - The result is `<name> (trimmed).<ext>` next to the original, with Undo in the toast and in Recent like any other run.
+- **Speed 0.5× / 1.5× / 2×** (⇧⌥, video and audio): plays the clip slower or faster, the sound keeps its pitch.
+  Saved as `<name> (2x speed).<ext>` next to the original. Video is re-encoded at the original bit rate and frame rate.
+- From Terminal: `konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]`, `konvert-cli tool speed-2x clip.mov`.
 
 ## Smaller files for sending
 

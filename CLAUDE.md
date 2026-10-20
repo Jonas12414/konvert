@@ -10,6 +10,8 @@ Every run is logged (T17n, `~/Library/Application Support/Konvert/history.jsonl`
 with Reveal in Finder, Undo and (failed runs) Retry.
 Folder rules (T17o, opt-in, none by default): Settings → Rules watches folders Jonas picks (FSEvents) and runs a format or
 tool on each new file that matches, with a toast (Undo button), history and "Rules: N active · Pause all" in the menu bar.
+Trim… and Speed (T17p): ⇧⌥ on one video/audio file → "Trim…" opens a trim window (filmstrip/waveform, in/out handles,
+frame keys, fast keyframe copy or exact re-encode) → `<name> (trimmed).<ext>`; "Speed 0.5×/1.5×/2×" retimes with pitch kept.
 User-facing how-to: `README.md`.
 Plan, phases, decisions: `docs/PLAN.md`. Repo: `Jonas12414/konvert` (private).
 
@@ -41,6 +43,10 @@ $(Scripts/swift.sh build --show-bin-path)/konvert-cli watch <temp folder> --to j
 KONVERT_OCR_SAMPLES=<dir> Scripts/test.sh --filter writesSamplesWhenAsked        # synthetic letter JPG, 10-page scan, mixed PDF
 KONVERT_SMALLER_SAMPLES=<dir> Scripts/test.sh --filter writesSmallerSamplesWhenAsked  # T17m: 3 screenshots, gradient, margins PNG/PDF, landscape JPG
 $(Scripts/swift.sh build -c release --show-bin-path)/konvert-cli tool compress shot.png   # lossy PNG; also: tool trim, --to avif|webm|mkv|mp4-sdr
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli trim clip.mov --in 1.2 --out 8.5 [--exact]   # T17p: prints the result
+#   and where it really starts (fast: the keyframe at or before --in); `tool speed-0.5x|speed-1.5x|speed-2x clip.mov`
+#   The snapshot also draws trim-video-fast.png, trim-video-exact.png, trim-audio.png (generated clips) and writes
+#   trim-keys.txt (keys through the session, then key-down events through NSApp into an off-screen trim window).
 plutil -p build/Konvert.app/Contents/Info.plist                                  # NSServices entries of the packaged app
 /System/Library/CoreServices/pbs -read_bundle build/Konvert.app                  # how macOS parses them (registers nothing)
 /System/Library/CoreServices/pbs -dump | grep -A3 NSBundlePath | grep -i konvert # which Konvert.app Finder's services point at
@@ -148,12 +154,32 @@ ships without module files here.
   (`RulesSettingsView`, `RuleRow`, `RuleDraft`, `RuleEditor`), `AppModel.runRule`/`finishRule` (a job like a drop:
   progress, toast click cancels; no Esc hot key for rule jobs (`ruleJobs`); toast with an Undo button but no ⌘Z hot key, `Toast.show(undoShortcut:)`; history), Settings is a
   `TabView` (General = the old form, `GeneralSettingsView`; Rules). See docs/PLAN.md "Folder rules (T17o)".
+- T17p Trim… and Speed: `FileTools/MediaTrim` (`TrimMode` fast/exact, `TrimSpec` (start, end, mode; reaches the tool as
+  `ConversionOptions.trim`), `MediaTrim.keyframes` (ffprobe packet flags + integer pts and time base, rounded up to the
+  µs, minus the format start), fast = `-ss <keyframe> -i … -t … -c copy` + the accurate-seek check (first packet a
+  keyframe, video length within max(0.25 s, 4 frames), else exact), exact = `MediaOps.encode` with `-ss` (snapped up to
+  the first kept frame so the video starts at 0) + `-t`, audio re-encoded too; lossless audio (PCM/FLAC/ALAC) is always
+  "exact" (lossless, to the sample); `MediaTrimTool` "Trim…" (`isInteractive`: the app opens the window instead of
+  running it; offered for one file only, never for promised files or folder rules; without `options.trim` it's "nothing
+  to gain", so the matrix skips it), `FileTools/SpeedTool` (`speed-0.5x|1.5x|2x`: `setpts` + `fps` (source rate, ≤ 60)
+  + `atempo`; audio files keep PCM/FLAC/ALAC, MP3/AAC re-encoded via `MediaOps.encodeAudio`). `Trim/TrimEditor` (UI-free,
+  tested: handles clamped ≥ 0.1 s apart on the frame grid, playhead, ←/→ frame, ⇧←/→ 1 s, I/O (mark past the other point
+  resets it), Space, Return (only when something is trimmed), Esc; `Key(keyCode:characters:shift:)`, `exportStart`,
+  `modeNote`, `clock`). App: `TrimWindow.swift` (`TrimSession` (@Observable: editor, filmstrip via
+  AVAssetImageGenerator, waveform via AVAssetReader 8 kHz peaks, AVPlayer + periodic observer that stops at the out
+  point), `TrimWindowController` (one titled window, local key-down monitor while it's the window's event, ⌘ passes,
+  `NSApp.deactivate()` on close when no other window), `TrimView`, `TrimTimeline` (dimmed outside, yellow frame + handles,
+  fast-mode keyframe dashed, playhead; drag within 10 pt of a handle moves it, else scrubs), `PlayerLayerView`
+  (AVPlayerLayer, no controls so no key handling)); `AppModel.run` → `openTrim` for interactive tools, `exportTrim` runs
+  the tool through `registry.runAll` with `options.trim` (toast with Undo, history, Retry reopens the window). See
+  docs/PLAN.md "Trim and Speed (T17p)".
 - `Sources/konvert-cli`, `Tests/KonvertCoreTests`.
 
 ## Rules
 - Every new conversion or tool: in Core + CLI-reachable + test (synthetic fixture) + `matrix` run on a real file.
 - Tests that encode video go in a `.serialized` suite: parallel ffmpeg runs starve the timing tests (promise
-  timeouts, isolation kills) of CPU. Keep synchronous fixture generation cheap for the same reason. The archive and
+  timeouts, isolation kills) of CPU. A new media suite hangs off an existing serialized one (T17p's
+  `MediaToolTests.TrimAndSpeedTests`): as a suite of its own it broke `partialDeliveryConvertsWhatArrived` 3 runs of 3. Keep synchronous fixture generation cheap for the same reason. The archive and
   data suites are serialized too (dozens of tar/ditto/qlmanage/LibreOffice runs at once made
   `partialDeliveryConvertsWhatArrived` miss its 2 s). T17m's suites hang off one serialized `SmallerFilesTests` with the
   lossy PNG tests last: seconds of debug-build quantizing at the start of a run broke that test every time.

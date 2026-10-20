@@ -42,7 +42,7 @@ Rules:
 | 1 | Wheel + images | ⇧-drag detection, radial wheel, drop targets, toast, menu bar, settings. JPG PNG HEIC WebP TIFF GIF (animated) BMP ICO ICNS JP2, image→PDF | Jonas converts real files by gesture | 🟡 built, gesture untested |
 | 2 | PDF column | ✅ DOCX/DOC/RTF/RTFD/ODT/HTML/webarchive/MD/TXT/code/data → PDF, doc ↔ doc, SVG → PDF/PNG/JPG, PDF → JPG/PNG (one image or a folder per page, 200 dpi, 4 cores), PDF → TXT, Smaller PDF, several files → 1 PDF | matrix green on real docs | ✅ 2026-10-18 |
 | 3 | Audio + video | ✅ ffmpeg: MOV↔MP4 (lossless rewrap for H.264/HEVC+AAC, else VideoToolbox H.264), video → GIF/MP3/M4A/WAV, audio → MP3/M4A/WAV/AIFF/FLAC, % progress in the toast, cancel (Esc / toast click, T17e), slices greyed out for silent or audio-only files (T17e). ✅ T17m: WebM (VP9 + Opus), MKV (remux, else H.264), AVIF (stills + animated GIF, SVT-AV1), SDR MP4 (HLG/PQ tone-mapped via VideoToolbox), slices hidden when ffmpeg lacks the encoder | iPhone MOV → MP4 in < 0.1 s | ✅ 2026-10-20 (T17m) |
-| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). Open: manual crop, speed | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, gesture untested |
+| 4 | ⇧⌥ tools wheel | ✅ compress, resize (50 %, 2048/1080 px, 1080p/720p), strip metadata (ImageIO/ffmpeg, no ExifTool), rotate 90° right, read QR (Vision → clipboard), all also for promised files (→ ~/Downloads). ✅ OCR (T17j, beyond Tangerine): Copy text → clipboard, Text (OCR) → TXT, Searchable PDF, for images and PDFs, Vision on-device, per-page progress + Esc. ✅ T17m: lossy PNG (pure-Swift palette quantization, in Compress for PNGs; Smaller PNG for TIFF/BMP), Trim borders (images + PDF CropBox). ✅ T17p: Trim… window for video/audio (in/out handles, frame keys, fast keyframe copy or exact re-encode), Speed 0.5×/1.5×/2× (pitch kept). Open: manual crop | each tool in CLI + wheel | 🟡 built 2026-10-19 (T17a), OCR 2026-10-20 (T17j), T17m 2026-10-20, T17p 2026-10-20, gesture untested |
 | 5 | Office, iWork, archives | PPTX/XLSX/DOCX/Pages/Keynote/Numbers → PDF (LibreOffice-if-installed for personal use; bundle choice for release). ✅ Archives (T17k, nothing installed): extract ZIP/7z/TAR/TAR.GZ/TBZ/TXZ/RAR (read-only) via `/usr/bin/tar` behind our own guards, pack files/folders → ZIP (ditto, Finder's format)/7z/TAR.GZ/TAR.XZ, several items → one archive, archive ↔ archive. ✅ CSV/TSV ↔ JSON ↔ XLSX with our own OOXML reader/writer (no LibreOffice), multi-sheet → folder. ✅ SRT ↔ VTT. Open: iWork, single-file .gz/.bz2/.xz, password-protected archives | matrix green on Jonas's real decks | Office + archives/data done in sprint T17 |
 | 6 | Ship | ✅ icon, ✅ install to /Applications, ✅ open-at-login toggle. Open: name, onboarding, free-action counter + lifetime unlock, Developer ID signing + notarization, Sparkle, LGPL ffmpeg build bundled, landing page on Hetzner/Caddy | first paid download | 🟡 |
 | 6b | History + Undo | ✅ T17n: every run logged (last 200, local JSONL), toast Undo + ⌘Z → Trash (identity-checked, batch-wide), Recent submenu (Reveal, Undo, Retry, Clear) | Jonas undoes a wrong batch | 🟡 built 2026-10-20, untested by hand |
@@ -417,6 +417,49 @@ Estimate: 4–6 weeks of sessions to Tangerine parity, with Jonas testing about 
 - **Not done:** catch-up of files that arrived while Konvert was quit, re-watching a folder that appears later (an
   external drive mounted after launch; edit the rule or relaunch), rules on several folders at once (one rule = one
   folder), recursive rules, a per-rule history view, rule ordering/conflicts (two rules on the same file both run).
+
+## Trim and Speed (T17p)
+
+**Trim…** is the first tool with a window. `Tool.isInteractive` (default false) marks it: the wheel still shows it (one
+file only), but `AppModel.run` opens the trim window instead of running it, and the window's Export runs the same tool
+through `ToolRegistry.runAll` with `ConversionOptions.trim`, so the toast, Undo, the history and Retry (which reopens the
+window) work unchanged. Promised files (Photos, Mail) don't get it: the file only exists during the drop. Folder rules
+can't pick it (`RuleActions`). The matrix runs it without a range, which is a "nothing to gain" skip.
+
+**Fast vs exact, the method.**
+- *Fast (keyframe)* is a stream copy that starts on the keyframe at or before the in point. We find the keyframes
+  ourselves (ffprobe packet flags, no decoding) and seek *exactly onto* one: `-ss <keyframe> -i in -t <out − keyframe>
+  -c copy`. Seeking anywhere else makes ffmpeg carry the pre-roll from the previous keyframe and hide it behind an MP4
+  edit list (we saw 8.64 s of video for a "7.3 s" cut, players disagreeing on where it starts), and `-avoid_negative_ts
+  make_zero` shifted video against audio by ~0.1 s on a B-frame clip. Exactly on the keyframe there is no pre-roll:
+  video and audio both start at 0. The seek time is the keyframe's integer pts × time base rounded *up* to the
+  microsecond (ffprobe's six-decimal `pts_time` can round down, and ffmpeg would then land on the keyframe before).
+  The out point needs no keyframe, so it's kept (B-frame reordering can add a frame or two).
+  *Accurate-seek check:* after the copy, the first video packet must be a keyframe and the video must last
+  (out − keyframe) within max(0.25 s, 4 frames); otherwise the segment is re-encoded (exact) and the result says so
+  (`TrimResult.fellBack`, printed by `konvert-cli trim`).
+- *Exact (re-encode)* re-encodes only the selection, not the whole clip: accurate input seek (frames before the in
+  point are decoded and dropped) + `-t`, through `MediaOps.encode` (VideoToolbox; HEVC stays HEVC incl. 10-bit, else
+  H.264) at the source bit rate, sound re-encoded to AAC so it starts on the same sample. The seek is snapped up to the
+  first kept frame: between frames, VideoToolbox's 1/fps time base rounded the first frame to one frame in, 40 ms after
+  the sound. Smart rendering (re-encode up to the first keyframe, copy the rest, concatenate) was left out: the copied
+  part needs the encoder's exact SPS/PPS, which VideoToolbox doesn't let us match; the whole-selection re-encode is
+  frame-exact and on an M-series Mac runs much faster than real time.
+- *Audio files:* MP3/AAC "fast" is a stream copy (packet-accurate, ~26 ms); PCM/FLAC/ALAC are always re-encoded with
+  their own codec (lossless and sample-exact; a PCM copy ends on a whole 4096-sample packet, 43 ms late in the test).
+
+**Speed** (`speed-0.5x`, `speed-1.5x`, `speed-2x`): `setpts=PTS/f,fps=<source rate, ≤ 60>` keeps the frame rate (2× drops
+every other frame, 0.5× shows each twice; no motion interpolation), `atempo=f` keeps the pitch (tested by counting zero
+crossings of a 440 Hz tone: still 440 Hz at 2×). Chapters are dropped (their times would be wrong). Video at the source
+bit rate; audio files keep PCM/FLAC/ALAC, MP3 and AAC are re-encoded at a high setting.
+
+**Tests** use a generated clip whose frames carry their own number (left half luma 16 + 10 × (n mod 20), right half
+16 + 10 × ⌊n/20⌋; read back from a 2×1 area-scaled grey frame), 25 fps with a 2 s GOP: fast starts on frame 50 for an
+in point of 3.1 s (lossless, so exact pixel values) with keyframes [0, 2, 4, 6]; exact starts on frame 78 (3.12 s) and
+ends on frame 212 (8.48 s), ±1; stream durations (video vs audio) agree within 0.05–0.1 s.
+
+**Open:** trimming a promised clip (Photos) would need the window after the drop; several clips at once; a "split
+here"; motion-interpolated slow motion; Speed for promised files works (no window), but goes to ~/Downloads.
 
 ## Document rendering notes
 - TextKit 1 **never returns from layout** when one text block (styled HTML box, Word table cell, code box) is

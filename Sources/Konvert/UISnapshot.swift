@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import AVFoundation
 import KonvertCore
 
 import SwiftUI
@@ -203,6 +204,8 @@ enum UISnapshot {
         let pngTools = ToolRegistry.shared.tools(forTypes: [.png]).map(\.name)
         let tiffTools = ToolRegistry.shared.tools(forTypes: [.tiff]).map(\.name)
         let video = realWheel("mov")
+        // T17p: what one video gets on the ⇧⌥ wheel (Trim… only for one file; size checks aside).
+        let videoTools = ToolRegistry.shared.tools.filter { $0.applies(to: .video) }.map(\.name)
         let cases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?, pending: Int?)] = [
             ("1-image-10-slices-jpg-armed", images, "1 file", [:], 0, nil),
             ("2-promise-11-slices-two-rings", images.prefix(6) + ["JPEG 2000"] + images.suffix(4), "1 file", [:], 6, nil),
@@ -232,6 +235,7 @@ enum UISnapshot {
             ("23-tools-screenshot-trim-armed", pngTools, "Tools · 1 file", [:], pngTools.firstIndex(of: "Trim borders"), nil),
             ("24-tools-pdf-trim-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Trim borders"), nil),
             ("25-tools-tiff-smaller-png-armed", tiffTools, "Tools · 1 file", [:], tiffTools.firstIndex(of: "Smaller PNG"), nil),
+            ("26-tools-video-trim-armed", videoTools, "Tools · 1 file", [:], videoTools.firstIndex(of: "Trim…"), nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
@@ -312,6 +316,140 @@ enum UISnapshot {
         settings.layoutSubtreeIfNeeded()
         write(settings, to: folder, as: "settings-ways-in")
         writeRules(to: folder)
+        writeTrim(to: folder)
+    }
+
+    // MARK: Trim window (T17p)
+
+    @MainActor final class Done { var value = false }
+
+    /// The trim window on generated media (never Jonas's files): a 10 s 720p test pattern with a tone and a 2 s GOP,
+    /// and a 20 s voice-memo-like tone. Loaded the way the window loads them (keyframes via ffprobe, filmstrip via
+    /// AVAssetImageGenerator, waveform via AVAssetReader); the player is replaced by the frame at the playhead, since
+    /// AVPlayerLayer can't be captured off screen. `trim-keys.txt` walks the keys through the same session.
+    private static func writeTrim(to folder: URL) {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("konvert-trim-snapshot-\(UUID().uuidString)")
+        let clip = work.appendingPathComponent("IMG_2041.mov")
+        let memo = work.appendingPathComponent("Voice memo.m4a")
+        let done = Done()
+        var lines: [String] = []
+        Task { @MainActor in
+            defer { done.value = true }
+            do {
+                try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+                try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+                                               "-f", "lavfi", "-i", "testsrc2=duration=10:size=1280x720:rate=30",
+                                               "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+                                               "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+                                               "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip.path])
+                try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+                                               "-f", "lavfi", "-i", "sine=frequency=220:duration=20",
+                                               "-af", "volume='0.15+0.85*abs(sin(t*1.3))*abs(sin(t*0.31))':eval=frame",
+                                               "-c:a", "aac", memo.path])
+                let video = try await TrimSession.load(clip, withPlayer: false)
+                video.editor.setIn(3.1)
+                video.editor.setOut(8.5)
+                video.editor.seek(5)
+                video.still = await frame(of: clip, at: 5)
+                lines.append("video: \(String(format: "%.2f", video.editor.duration)) s, keyframes \(video.editor.keyframes), "
+                             + "\(video.thumbnails.count) filmstrip frames")
+                writeHosted(TrimView(session: video), to: folder, as: "trim-video-fast")
+                lines.append("fast: \(video.editor.modeNote)")
+                video.editor.mode = .exact
+                writeHosted(TrimView(session: video), to: folder, as: "trim-video-exact")
+                lines.append("exact: \(video.editor.modeNote)")
+
+                let audio = try await TrimSession.load(memo, withPlayer: false)
+                audio.editor.setIn(2)
+                audio.editor.setOut(14.5)
+                audio.editor.seek(6)
+                lines.append("audio: \(String(format: "%.2f", audio.editor.duration)) s, \(audio.waveform.count) waveform peaks, "
+                             + "keyframes \(audio.editor.keyframes.isEmpty ? "none" : "\(audio.editor.keyframes.count)")")
+                writeHosted(TrimView(session: audio), to: folder, as: "trim-audio")
+
+                // Keys, as the window's key monitor hands them over (key codes → TrimEditor.Key → the session).
+                let keys = TrimSession(url: clip, editor: TrimEditor(duration: video.editor.duration, frameRate: 30,
+                                                                     keyframes: video.editor.keyframes), isAudio: false, player: nil)
+                var exported: TrimSpec?
+                var cancelled = false
+                keys.onExport = { exported = $0 }
+                keys.onCancel = { cancelled = true }
+                let presses: [(String, UInt16, String?, Bool)] = [
+                    ("→", 124, nil, false), ("→", 124, nil, false), ("⇧→", 124, nil, true), ("⇧→", 124, nil, true),
+                    ("⇧→", 124, nil, true), ("I", 34, "i", false), ("⇧→", 124, nil, true), ("⇧→", 124, nil, true),
+                    ("⇧→", 124, nil, true), ("⇧→", 124, nil, true), ("⇧→", 124, nil, true), ("←", 123, nil, false),
+                    ("O", 31, "o", false), ("Return", 36, "\r", false), ("Esc", 53, nil, false),
+                ]
+                lines.append("")
+                lines.append("keys (10 s clip, 30 fps, keyframes every 2 s):")
+                let untouched = TrimSession(url: clip, editor: TrimEditor(duration: 10, frameRate: 30), isAudio: false, player: nil)
+                var exportedUntouched = false
+                untouched.onExport = { _ in exportedUntouched = true }
+                if let key = TrimEditor.Key(keyCode: 36, characters: "\r", shift: false) { untouched.handle(key) }
+                lines.append("Return before any trim → \(exportedUntouched ? "EXPORTED (wrong)" : "beep, nothing exported")")
+                for (label, code, characters, shift) in presses {
+                    guard let key = TrimEditor.Key(keyCode: code, characters: characters, shift: shift) else {
+                        lines.append("\(label) → (ignored)")
+                        continue
+                    }
+                    keys.handle(key)
+                    let e = keys.editor
+                    lines.append("\(label) → playhead \(TrimEditor.clock(e.playhead)) · in \(TrimEditor.clock(e.inPoint)) · "
+                                 + "out \(TrimEditor.clock(e.outPoint))")
+                }
+                if let exported {
+                    lines.append("exported: \(TrimEditor.clock(exported.start))–\(TrimEditor.clock(exported.end)), \(exported.mode.rawValue)"
+                                 + " (fast starts at the keyframe \(TrimEditor.clock(keys.editor.exportStart)))")
+                }
+                lines.append("Esc → \(cancelled ? "window closed (cancel)" : "?")")
+                lines.append("output name: \(TrimView.outputName(clip))")
+
+                // The real window and its key monitor: key-down events sent through NSApp, as the keyboard would.
+                let controller = TrimWindowController()
+                var fromWindow: TrimSpec?
+                try await controller.show(clip, offScreen: true) { fromWindow = $0 }
+                guard let window = controller.window else { throw ConversionError.encodeFailed("trim window") }
+                func send(_ code: UInt16, _ characters: String, shift: Bool = false) {
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+                                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                       characters: characters, charactersIgnoringModifiers: characters,
+                                                       isARepeat: false, keyCode: code) else { return }
+                    NSApp.sendEvent(event)
+                }
+                let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+                for _ in 0..<3 { send(124, right, shift: true) }
+                send(34, "i")
+                for _ in 0..<4 { send(124, right, shift: true) }
+                send(124, right)
+                send(31, "o")
+                let state = controller.session.map {
+                    "in \(TrimEditor.clock($0.editor.inPoint)) · out \(TrimEditor.clock($0.editor.outPoint)), player at "
+                        + TrimEditor.clock($0.player?.currentTime().seconds ?? -1)
+                } ?? "no session"
+                send(36, "\r")
+                lines.append("")
+                lines.append("window (key-down events through NSApp → the window's key monitor):")
+                lines.append("⇧→ ×3, I, ⇧→ ×4, →, O → \(state)")
+                lines.append("Return → " + (fromWindow.map { "export \(TrimEditor.clock($0.start))–\(TrimEditor.clock($0.end)) \($0.mode.rawValue)" }
+                                           ?? "nothing") + ", window \(controller.isOpen ? "STILL OPEN" : "closed")")
+            } catch {
+                lines.append("FAILED: \(error.localizedDescription)")
+            }
+        }
+        let deadline = Date().addingTimeInterval(60)
+        while !done.value, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        try? (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("trim-keys.txt"), atomically: true,
+                                                           encoding: .utf8)
+    }
+
+    /// One frame for the preview, upright.
+    private static func frame(of url: URL, at seconds: Double) async -> NSImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        guard let image = try? await generator.image(at: TrimSession.time(seconds)).image else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
     // MARK: folder rules (T17o)

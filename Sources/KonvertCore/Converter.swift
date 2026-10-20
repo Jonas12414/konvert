@@ -6,10 +6,13 @@ public struct ConversionOptions: Sendable {
     public var quality: Double
     /// Called with 0...1 by converters that know how far along they are (audio/video).
     public var progress: (@Sendable (Double) -> Void)?
+    /// Trim… (T17p): the range the trim window (or `konvert-cli trim`) chose. Other tools ignore it.
+    public var trim: TrimSpec?
 
-    public init(quality: Double = 0.85, progress: (@Sendable (Double) -> Void)? = nil) {
+    public init(quality: Double = 0.85, progress: (@Sendable (Double) -> Void)? = nil, trim: TrimSpec? = nil) {
         self.quality = min(max(quality, 0), 1)
         self.progress = progress
+        self.trim = trim
     }
 }
 

@@ -215,7 +215,7 @@ public enum RuleOutput: Codable, Sendable, Equatable, Hashable {
 }
 
 /// What a rule can do: every ⇧ wheel format except "1 PDF" (a rule handles files one by one), and every ⇧⌥ tool that
-/// makes a file (not Read QR or Copy text, which only fill the clipboard).
+/// makes a file (not Read QR or Copy text, which only fill the clipboard) without asking (not Trim…, which opens a window).
 public enum RuleActions {
     static let excludedFormats: Set<String> = [Format.combinedPDF.id]
     static let textOnlyTools: Set<String> = [ReadQRTool().id, CopyTextTool.toolID]
@@ -230,7 +230,7 @@ public enum RuleActions {
 
     /// The tools Settings offers, in wheel order.
     public static func tools(registry: ToolRegistry = .shared) -> [any Tool] {
-        registry.tools.filter { !textOnlyTools.contains($0.id) }
+        registry.tools.filter { !textOnlyTools.contains($0.id) && !$0.isInteractive }
     }
 
     public static func problem(_ action: HistoryEntry.Action, registry: ToolRegistry = .shared) -> String? {
@@ -239,7 +239,8 @@ public enum RuleActions {
             guard let format = Format.with(id: action.id) else { return "Unknown format \(action.id)" }
             return excludedFormats.contains(format.id) ? "\(format.name) works on several files at once, not in a rule" : nil
         case .tool:
-            guard registry.tool(id: action.id) != nil else { return "Unknown tool \(action.id)" }
+            guard let tool = registry.tool(id: action.id) else { return "Unknown tool \(action.id)" }
+            if tool.isInteractive { return "\(tool.name) asks for in and out points; it can't run in a rule" }
             return textOnlyTools.contains(action.id) ? "That tool only copies text; pick one that makes a file" : nil
         }
     }
