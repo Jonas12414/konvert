@@ -58,8 +58,8 @@ extension FormatKind {
         case .video: "Videos"
         case .audio: "Audio"
         case .document: "Documents and PDFs"
-        case .archive: "Archives"
-        case .data: "Data"
+        case .archive: "Archives and folders"
+        case .data: "Spreadsheets and data (CSV, JSON, XLSX)"
         }
     }
 }

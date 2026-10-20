@@ -38,7 +38,7 @@ public extension ConversionEngine {
     /// or crash on hostile files. Images (ImageIO) and media (ffmpeg, already a child) stay in-process.
     static func needsIsolation(_ input: URL) -> Bool {
         guard let type = contentType(of: input) else { return false }
-        return type.conforms(to: .pdf) || DocumentConverter.source(for: type) != nil
+        return type.conforms(to: .pdf) || DocumentConverter.source(for: type) != nil || DataConverter.isTabular(type)
     }
 
     /// Word/ODT → PDF runs LibreOffice inside the child with its own timeout; the child gets that on top of
@@ -60,13 +60,16 @@ public extension ConversionEngine {
         timeout: TimeInterval = ConversionEngine.isolatedTimeout,
         forceIsolation: Bool = false
     ) async throws -> URL {
-        guard forceIsolation || Self.needsIsolation(input), Tools.path(tool) != nil else {
+        // Packing a document into an archive needs no child: ditto/tar are children already, and a big 7z may take
+        // longer than the child's timeout without printing progress.
+        let archiving = format.isPack || format == .extract
+        guard forceIsolation || (Self.needsIsolation(input) && !archiving), Tools.path(tool) != nil else {
             return try await convert(input, to: format, options: options, into: directory)
         }
         var args = ["convert", input.path, "--to", format.id, "--quality", String(options.quality), "--json"]
         if let directory { args += ["--out", directory.path] }
         return try await runChild(args, tool: tool, timeout: Self.isolationTimeout(for: input, to: format, base: timeout),
-                                  label: input.lastPathComponent)
+                                  label: input.lastPathComponent, progress: options.progress)
     }
 
     /// `combineToPDF` with the same isolation when any input is a document or PDF.
@@ -88,8 +91,9 @@ public extension ConversionEngine {
                                   label: inputs.count == 1 ? inputs[0].lastPathComponent : "\(inputs.count) files")
     }
 
-    private func runChild(_ args: [String], tool: String, timeout: TimeInterval, label: String) async throws -> URL {
-        let result = try await runChildProcess(args, tool: tool, timeout: timeout, label: label)
+    private func runChild(_ args: [String], tool: String, timeout: TimeInterval, label: String,
+                          progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
+        let result = try await runChildProcess(args, tool: tool, timeout: timeout, label: label, progress: progress)
         guard let output = result.output else { throw ConversionError.reported(result.error ?? "Couldn't convert \(label)") }
         return URL(fileURLWithPath: output)
     }

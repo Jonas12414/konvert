@@ -115,10 +115,10 @@ import Testing
         #expect(try NSAttributedString(url: odt, options: [:], documentAttributes: nil).string.contains("Round trip"))
     }
 
-    @Test func codeAndDataFilesOnlyOfferPDF() throws {
-        #expect(engine.formats(for: [try write("{\"a\": 1}", as: "json")]) == [.pdf])
+    @Test func codeFilesOnlyOfferPDFDataFilesAlsoTheirDataFormats() throws {
+        #expect(engine.formats(for: [try write("{\"a\": 1}", as: "json")]) == [.csv, .xlsx, .pdf])
         #expect(engine.formats(for: [try write("print(1)", as: "py")]) == [.pdf])
-        #expect(engine.formats(for: [try write("a,b\n1,2", as: "csv")]) == [.pdf])
+        #expect(engine.formats(for: [try write("a,b\n1,2", as: "csv")]) == [.xlsx, .json, .pdf])
     }
 
     @Test func plainTextOffersDocumentFormats() throws {

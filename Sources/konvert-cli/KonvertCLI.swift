@@ -5,14 +5,18 @@ import PDFKit
 /// Headless access to the engine, for testing every conversion without the wheel.
 ///   konvert-cli formats <file>...
 ///   konvert-cli convert <file>... --to <format> [--out <dir>] [--quality 0.85]
-///   konvert-cli convert ... --json              one JSON result line (what the app's child process uses)
+///                                               --to zip|7z|tar.gz|tar.xz with several files (not all archives):
+///                                               one archive of all of them; --to extract: unpack an archive
+///   konvert-cli convert ... --json              one JSON result line (what the app's child process uses), after
+///                                               {"progress":0.3} lines from converters that report progress
 ///   konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
 ///   konvert-cli tools <file>...                 tool ids offered for the selection (the ⇧⌥ wheel)
 ///   konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
 ///                                               prints the result path, or the text (read-qr, ocr-copy); with
 ///                                               --json, OCR prints {"progress":0.3} lines before the result
 ///   konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
-///                                               every offered format and tool, each in a child process
+///                                               every offered format (archive slices included) and tool, each in
+///                                               a child process; a folder works too
 ///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
 ///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
 ///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
@@ -44,7 +48,7 @@ struct KonvertCLI {
     /// The wheel's formats; the ones it greys out (silent video → MP3) follow on a second line.
     static func formats(_ args: [String]) async throws {
         let files = try existingFiles(args)
-        let formats = engine.formats(for: files)
+        let formats = engine.formats(for: files) + engine.packFormats(for: files)
         let unavailable = await engine.unavailableFormats(for: files)
         let offered = formats.filter { unavailable[$0] == nil }
         print(offered.isEmpty ? "(no conversions)" : offered.map(\.id).joined(separator: " "))
@@ -104,10 +108,24 @@ struct KonvertCLI {
         let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
         let json = takeFlag("--json", from: &rest)
         if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
-        for file in try existingFiles(rest) {
+        let progress: (@Sendable (Double) -> Void)? = json ? { @Sendable value in printFlushed(ChildProgress.line(value)) } : nil
+        let files = try existingFiles(rest)
+        if engine.packsTogether(files, as: target) {
+            // Like the wheel: several files and folders → one archive.
             let start = Date()
             do {
-                let result = try await engine.convert(file, to: target, options: .init(quality: quality), into: out)
+                let result = try await engine.pack(files, as: target, options: .init(quality: quality), into: out)
+                if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
+            } catch {
+                guard json else { throw error }
+                printJSON(.failure(error, ms: millis(since: start)))
+            }
+            return
+        }
+        for file in files {
+            let start = Date()
+            do {
+                let result = try await engine.convert(file, to: target, options: .init(quality: quality, progress: progress), into: out)
                 if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
             } catch {
                 guard json else { throw error }
@@ -169,7 +187,7 @@ struct KonvertCLI {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let helper = selfPath
         var failures = 0
-        for format in await engine.availableFormats(for: [file]) {
+        for format in await engine.availableFormats(for: [file]) + engine.packFormats(for: [file]) {
             let start = Date()
             var row: [String: Any] = ["format": format.id]
             do {
@@ -321,8 +339,9 @@ struct KonvertCLI {
 
     static func usage() {
         print("""
-        usage: konvert-cli formats <file>...
-               konvert-cli convert <file>... --to <format> [--out <dir>] [--quality 0.85] [--json]
+        usage: konvert-cli formats <file-or-folder>...
+               konvert-cli convert <file-or-folder>... --to <format> [--out <dir>] [--quality 0.85] [--json]
+                   (--to extract unpacks an archive; zip|7z|tar.gz|tar.xz with several items packs them into one)
                konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli tools <file>...
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
