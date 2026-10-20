@@ -72,6 +72,8 @@ public protocol Tool: Sendable {
     /// Takes the whole selection at once and makes one file of it (Scans → searchable PDF, T17v): `run` gets every
     /// input in `request.inputs`, the batch is one history entry, a folder rule runs it once per batch. Default false.
     var combinesSelection: Bool { get }
+    /// The fewest files the tool is offered for (Slideshow, T17x: 2). Default 1.
+    var minimumSelection: Int { get }
     /// The inputs in the order a combining tool uses them; the first names the result and decides where it goes.
     /// Default: as selected.
     func ordered(_ inputs: [URL]) -> [URL]
@@ -91,6 +93,7 @@ public extension Tool {
     var opensForSelection: Bool { false }
     var takesAnyFile: Bool { false }
     var combinesSelection: Bool { false }
+    var minimumSelection: Int { 1 }
     func ordered(_ inputs: [URL]) -> [URL] { inputs }
     func label(for count: Int) -> String { name }
 }
@@ -114,6 +117,8 @@ public final class ToolRegistry: Sendable {
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
         // T17v: the whole selection → one searchable PDF.
         ScanPDFTool(),
+        // T17x: two or more photos/clips → one MP4 or GIF.
+        SlideshowTool(),
         // T17s: any selection, last on the wheel.
         RenameTool(),
     ])
@@ -135,7 +140,8 @@ public final class ToolRegistry: Sendable {
     public func tools(for urls: [URL]) -> [any Tool] {
         guard !urls.isEmpty else { return [] }
         return tools.filter { tool in
-            (!tool.isInteractive || tool.opensForSelection || urls.count == 1) && urls.allSatisfy(tool.applies(to:))
+            (!tool.isInteractive || tool.opensForSelection || urls.count == 1) && urls.count >= tool.minimumSelection
+                && urls.allSatisfy(tool.applies(to:))
         }
     }
 
@@ -147,7 +153,9 @@ public final class ToolRegistry: Sendable {
         for url in urls where ToolInput.of(url) == .video {
             guard let streams = await probes.streams(for: url), !streams.hasVideo else { continue }
             // Rename… takes any file, picture or not.
-            for tool in tools where tool.applies(to: .video) && !tool.takesAnyFile { result[tool.id] = "no video track" }
+            for tool in tools where tool.applies(to: .video) && !tool.takesAnyFile && urls.count >= tool.minimumSelection {
+                result[tool.id] = "no video track"
+            }
         }
         return result
     }
@@ -157,7 +165,9 @@ public final class ToolRegistry: Sendable {
     public func tools(forTypes types: [UTType]) -> [any Tool] {
         let inputs = types.map(ToolInput.of(type:))
         guard !inputs.isEmpty, !inputs.contains(nil) else { return [] }
-        return tools.filter { tool in !tool.isInteractive && inputs.allSatisfy { tool.applies(to: $0!) } }
+        return tools.filter { tool in
+            !tool.isInteractive && inputs.count >= tool.minimumSelection && inputs.allSatisfy { tool.applies(to: $0!) }
+        }
     }
 
     /// Runs `tool` on `input` and places a file result next to it (or in `directory`) as

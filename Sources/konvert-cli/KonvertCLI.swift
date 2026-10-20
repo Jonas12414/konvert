@@ -35,6 +35,11 @@ import PDFKit
 ///                                               at or before --in, --exact = re-encode, starts on the frame. Prints the
 ///                                               result path, then where it really starts and ends.
 ///   (speed: konvert-cli tool speed-0.5x|speed-1.5x|speed-2x <file>)
+///   konvert-cli slideshow <file>... [--seconds 3] [--size 1080p|720p|square] [--gif] [--crossfade] [--ken-burns]
+///                     [--order date|name] [--out <dir>] [--json]
+///                                               Slideshow (T17x): photos and/or clips → one "<first> (slideshow).mp4"
+///                                               (H.264, 30 fps) or .gif (≤ 15 fps), with its note "3 photos · 0:09".
+///                                               `tool slideshow <file>...` runs the defaults (3 s, 1080p, cuts, MP4).
 ///   konvert-cli rename <file-or-folder>... --template '{date} Lisbon {n:2}' [--start 1] [--sort name|date|selection]
 ///                     | --find <text> --replace <text> [--regex] [--case-sensitive]
 ///                     | --case lower|upper|title|sentence [--trim] [--underscores]
@@ -70,6 +75,7 @@ struct KonvertCLI {
             case "watch": try await watch(args)
             case "trim": try await trim(args)
             case "rename": try await rename(args)
+            case "slideshow": try await slideshow(args)
             case "version": try version(args)
             case "licenses": try licenses(args)
             default: usage()
@@ -138,6 +144,49 @@ struct KonvertCLI {
                 guard json else { throw error }
                 printJSON(.failure(error, ms: millis(since: start)))
             }
+        }
+    }
+
+    /// `slideshow`: the Slideshow tool with every setting (the ⇧⌥ slice runs the defaults).
+    static func slideshow(_ args: [String]) async throws {
+        var rest = args
+        let usage = "slideshow <file>... [--seconds 3] [--size 1080p|720p|square] [--gif] [--crossfade] [--ken-burns] "
+            + "[--order date|name] [--out <dir>] [--json]"
+        var spec = SlideshowSpec()
+        if let text = take("--seconds", from: &rest) {
+            guard let seconds = Double(text), seconds > 0 else { throw CLIError(usage) }
+            spec.seconds = min(max(seconds, 0.5), 60)
+        }
+        if let text = take("--size", from: &rest) {
+            guard let size = SlideshowSpec.Size(rawValue: text.lowercased()) else { throw CLIError(usage) }
+            spec.size = size
+        }
+        if let text = take("--order", from: &rest) {
+            guard let order = SlideshowSpec.Order(rawValue: text.lowercased()) else { throw CLIError(usage) }
+            spec.order = order
+        }
+        if takeFlag("--gif", from: &rest) { spec.output = .gif }
+        if takeFlag("--crossfade", from: &rest) { spec.transition = .crossfade }
+        if takeFlag("--ken-burns", from: &rest) { spec.kenBurns = true }
+        let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let json = takeFlag("--json", from: &rest)
+        if let flag = rest.first(where: { $0.hasPrefix("--") }) { throw CLIError("unknown option \(flag); \(usage)") }
+        let files = try existingFiles(rest)
+        let tool = SlideshowTool(spec)
+        for file in files where !tool.applies(to: file) {
+            throw CLIError("\(file.lastPathComponent): a slideshow takes photos and MOV/MP4/M4V clips")
+        }
+        if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
+        let progress: (@Sendable (Double) -> Void)? = json ? { @Sendable value in printFlushed(ChildProgress.line(value)) } : nil
+        let start = Date()
+        do {
+            let outcome = try await registry.run(tool, on: files, options: .init(progress: progress), into: out)
+            guard let result = outcome.file else { throw CLIError("no slideshow made") }
+            if json { return printJSON(.init(ok: true, output: result.path, ms: millis(since: start), note: outcome.note)) }
+            print(outcome.note.map { "\(result.path)  (\($0))" } ?? result.path)
+        } catch {
+            guard json else { throw error }
+            printJSON(.failure(error, ms: millis(since: start)))
         }
     }
 
@@ -654,6 +703,8 @@ struct KonvertCLI {
                konvert-cli watch <folder> (--to <format> | --tool <id> | --rename '<template>') [--ext heic,heif] [--name 'Screenshot*']
                    [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
                konvert-cli trim <video-or-audio> --in <seconds> --out <seconds> [--exact] [--into <dir>] [--json]
+               konvert-cli slideshow <file>... [--seconds 3] [--size 1080p|720p|square] [--gif] [--crossfade] [--ken-burns]
+                   [--order date|name] [--out <dir>] [--json]
                konvert-cli rename <file>... (--template '{date} {n:2}' [--start 1] [--sort name|date|selection]
                    | --find <text> --replace <text> [--regex] [--case-sensitive]
                    | --case lower|upper|title|sentence [--trim] [--underscores])

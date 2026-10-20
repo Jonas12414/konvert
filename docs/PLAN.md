@@ -714,6 +714,21 @@ The paperwork case: four phone photos of a letter → one clean, searchable PDF,
 - **Open:** sideways (90°) detection, per-page auto-crop of flatbed scans with a dark lid border, a "keep colour /
   greyscale" choice (grey would halve the size), deskewing small angles on flatbed scans, PDF/A.
 
+## Slideshow (T17x)
+- **What:** ⇧⌥ on two or more photos and/or clips → "Slideshow…" → a small window → one `<first> (slideshow).mp4` or
+  `.gif` next to the first file in show order. For sharing a trip in WhatsApp.
+- **Decisions:** photos are fitted (letterboxed on black) so nothing is cut off; Ken Burns fills the frame instead
+  (zooming into black bars looks broken) and alternates zoom in / zoom out, 12 %. One ffmpeg run for the whole show, so
+  progress and Cancel are ffmpeg's (no extra child: images and media stay in-process, ffmpeg is the child). Photos are
+  drawn by ImageIO first (HEIC, EXIF orientation, any size), so ffmpeg never decodes a photo itself. H.264 through
+  VideoToolbox at 0.08 bits per pixel per frame (≈ 5 Mbit/s at 1080p30; mostly still pictures). GIF: palettegen over the
+  whole show + bayer dithering, 15 fps. A crossfade needs every picture longer than 1 s, else the show cuts.
+  Capture-date order needs an EXIF time on every file; clips have none, so a selection with clips goes by name (iPhone
+  IMG_ numbers count up anyway). Not offered for one file (`Tool.minimumSelection`), promised files (it opens a window)
+  or folder rules.
+- **Open:** music; the clips' own sound (v1 is silent: `-an`); a blurred-photo background instead of black bars; QuickTime
+  creation dates for clips in capture-date order; a cap on very large selections (each photo is one ffmpeg input).
+
 ## Release kit (T17w)
 - **Why:** signing and notarization wait for Jonas's Apple Developer enrolment (release plan, sprint `outputs/t17/release-plan.md`).
   Everything up to that step is built, so a release is: bump → changelog → tag → package (with `APP_IDENTITY`) → DMG →

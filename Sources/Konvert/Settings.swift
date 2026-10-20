@@ -66,6 +66,16 @@ enum Prefs {
     /// Only the image tools (resize, rotate, strip metadata) use a quality; video tools pick bit rates themselves.
     static var toolQuality: Double { photoQuality }
 
+    /// T17x: the Slideshow… window opens with the settings of the last show made.
+    static let slideshowSpecKey = "slideshowSpec"
+    static var slideshowSpec: SlideshowSpec {
+        get {
+            UserDefaults.standard.data(forKey: slideshowSpecKey)
+                .flatMap { try? JSONDecoder().decode(SlideshowSpec.self, from: $0) } ?? .default
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: slideshowSpecKey) }
+    }
+
     /// T17s: the Rename… window opens with the last spec that renamed something (template, fields, extension, order);
     /// "Add “ 2”" isn't remembered.
     static let renameSpecKey = "renameSpec"

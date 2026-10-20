@@ -203,6 +203,11 @@ enum UISnapshot {
             writeRelease(to: folder)
             return
         }
+        // T17x: KONVERT_UI_SNAPSHOT_ONLY=slideshow draws just the Slideshow… window (no files, no media).
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "slideshow" {
+            writeSlideshow(to: folder)
+            return
+        }
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         // One file: the labels the app's wheel shows for one ("Scan → searchable PDF", T17v).
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map { $0.label(for: 1) }
@@ -368,6 +373,7 @@ enum UISnapshot {
         writeRules(to: folder)
         writeTrim(to: folder)
         writeRename(to: folder)
+        writeSlideshow(to: folder)
         writeWheelSettings(to: folder)
         writeWelcome(to: folder)
         writeRelease(to: folder)
@@ -785,6 +791,16 @@ enum UISnapshot {
             FolderRule(folder: URL(fileURLWithPath: "/Users/you/Scans"), filter: RuleFilter(kinds: [.pdfs]),
                        action: .tool(SearchablePDFTool()), output: .subfolder("Searchable"), isEnabled: false, created: created),
         ]
+    }
+
+    /// The Slideshow… window (T17x) for three photos and a clip: the defaults, and a square crossfaded Ken Burns GIF.
+    /// The names only (nothing is read), so the order is by name.
+    private static func writeSlideshow(to folder: URL) {
+        let trip = URL(fileURLWithPath: "/tmp/Lisbon trip", isDirectory: true)
+        let urls = ["IMG_2043.JPG", "IMG_2041.HEIC", "IMG_2042.HEIC", "IMG_2044.MOV"].map { trip.appendingPathComponent($0) }
+        writeHosted(SlideshowView(session: SlideshowSession(urls: urls, spec: .default)), to: folder, as: "slideshow-default")
+        let gif = SlideshowSpec(seconds: 2, transition: .crossfade, kenBurns: true, size: .square, output: .gif)
+        writeHosted(SlideshowView(session: SlideshowSession(urls: urls, spec: gif)), to: folder, as: "slideshow-gif-square")
     }
 
     private static func writeHosted(_ view: some View, to folder: URL, as name: String) {
