@@ -204,6 +204,8 @@ enum UISnapshot {
         let pngTools = ToolRegistry.shared.tools(forTypes: [.png]).map(\.name)
         let tiffTools = ToolRegistry.shared.tools(forTypes: [.tiff]).map(\.name)
         let video = realWheel("mov")
+        // T17p: what one video gets on the ⇧⌥ wheel (Trim… only for one file; size checks aside).
+        let videoTools = ToolRegistry.shared.tools.filter { $0.applies(to: .video) }.map(\.name)
         let cases: [(name: String, labels: [String], caption: String, unavailable: [Int: String], hover: Int?, pending: Int?)] = [
             ("1-image-10-slices-jpg-armed", images, "1 file", [:], 0, nil),
             ("2-promise-11-slices-two-rings", images.prefix(6) + ["JPEG 2000"] + images.suffix(4), "1 file", [:], 6, nil),
@@ -233,6 +235,7 @@ enum UISnapshot {
             ("23-tools-screenshot-trim-armed", pngTools, "Tools · 1 file", [:], pngTools.firstIndex(of: "Trim borders"), nil),
             ("24-tools-pdf-trim-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Trim borders"), nil),
             ("25-tools-tiff-smaller-png-armed", tiffTools, "Tools · 1 file", [:], tiffTools.firstIndex(of: "Smaller PNG"), nil),
+            ("26-tools-video-trim-armed", videoTools, "Tools · 1 file", [:], videoTools.firstIndex(of: "Trim…"), nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
