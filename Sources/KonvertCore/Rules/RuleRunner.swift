@@ -14,6 +14,16 @@ public struct RuleRun: Sendable {
     /// Why some originals couldn't be moved to the Trash (they stay where they were).
     public let trashError: String?
 
+    public init(rule: FolderRule, inputs: [URL], result: BatchResult, entries: [HistoryEntry], trashed: [URL],
+                trashError: String?) {
+        self.rule = rule
+        self.inputs = inputs
+        self.result = result
+        self.entries = entries
+        self.trashed = trashed
+        self.trashError = trashError
+    }
+
     /// "3 photos → JPG in Downloads", "Compress: 2 screenshots on Desktop · originals in the Trash",
     /// "Downloads rule: 2 done, 1 failed: Couldn't read IMG_7.HEIC". Nil when there's nothing to say (every file had
     /// nothing to gain): rules work quietly.

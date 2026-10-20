@@ -17,6 +17,8 @@ final class AppModel {
     private(set) var clock = Date()
     /// Drops still converting (each may hold several files). Esc, the toast and the menu cancel them.
     private(set) var runningJobs = 0
+    /// Folder rules (T17o): Settings → Rules and the menu bar's "Rules: N active · Pause all".
+    let rules = RulesController()
 
     @ObservationIgnored private let engine = ConversionEngine.shared
     @ObservationIgnored private let registry = ToolRegistry.shared
@@ -59,6 +61,10 @@ final class AppModel {
         // Originals kept for in-place tools live until the next start (none of today's tools works in place).
         PreImageStore.shared.clear()
         loadHistory()
+        // Folder rules: nothing is watched until a rule exists (there are no default rules).
+        rules.start(log: { line in Log.rules.notice("\(line, privacy: .public)") }) { [weak self] rule, files in
+            await self?.runRule(rule, on: files) ?? []
+        }
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -379,7 +385,12 @@ final class AppModel {
     private func loadHistory() {
         guard Prefs.historyEnabled else { return }
         let history = history
-        Task { [weak self] in self?.updateRuns(await history.load()) }
+        Task { [weak self] in
+            let entries = await history.load()
+            self?.updateRuns(entries)
+            // Everything Konvert made is off limits for the folder rules.
+            self?.rules.remember(entries)
+        }
     }
 
     private func updateRuns(_ entries: [HistoryEntry]) {
@@ -397,6 +408,8 @@ final class AppModel {
         let history = history
         Task { [weak self] in
             let entries = await recorded.value
+            // A conversion into a watched folder is no new file for its rules, history or not.
+            self?.rules.remember(entries)
             guard Prefs.historyEnabled, !entries.isEmpty else { return }
             do {
                 let all = try await history.append(entries)
@@ -406,6 +419,70 @@ final class AppModel {
             }
         }
         return recorded
+    }
+
+    // MARK: folder rules
+
+    /// One batch of a folder rule: the same engine, child isolation and progress as a drop (Esc and a click on the
+    /// toast cancel it), then a toast with Undo and the history. Returns the files it made for the watcher's loop guard.
+    func runRule(_ rule: FolderRule, on files: [URL]) async -> [URL] {
+        Log.rules.notice("\(rule.title, privacy: .public): running on \(files.count) file(s) in \(rule.folder, privacy: .public)")
+        showWorking(Self.ruleWorkingLabel(rule, files))
+        let quality = Format.with(id: rule.action.id).map(Prefs.quality(for:)) ?? Prefs.toolQuality
+        let options = conversionOptions(quality: quality, reportingProgress: files.count == 1)
+        let (engine, registry, parallel) = (engine, registry, Self.maxParallel)
+        let work = Task.detached(priority: .utility) {
+            await RuleRunner.run(rule, on: files, engine: engine, registry: registry, trash: WorkspaceTrash(),
+                                 options: options, maxParallel: parallel)
+        }
+        let id = UUID()
+        jobs[id] = Task {
+            await withTaskCancellationHandler { _ = await work.value } onCancel: { work.cancel() }
+        }
+        jobsChanged()
+        let run = await work.value
+        jobs[id] = nil
+        jobsChanged()
+        finishRule(run)
+        return run.result.outputs
+    }
+
+    /// "Downloads rule: converting 3 files to JPG…", "Desktop rule: Compress, 2 files…".
+    private nonisolated static func ruleWorkingLabel(_ rule: FolderRule, _ files: [URL]) -> String {
+        let subject = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
+        let folder = rule.folderURL.lastPathComponent
+        return rule.action.kind == .format ? "\(folder) rule: converting \(subject) to \(rule.action.name)…"
+            : "\(folder) rule: \(rule.action.name), \(subject)…"
+    }
+
+    /// Rules work quietly: no sound, no Finder window. The toast offers Undo (outputs to the Trash, trashed originals
+    /// back), and the run goes into the history like any other.
+    private func finishRule(_ run: RuleRun) {
+        for error in run.result.errors { Log.rules.error("\(error, privacy: .public)") }
+        if let error = run.trashError { Log.rules.error("originals to the Trash: \(error, privacy: .public)") }
+        let entries = run.entries
+        rules.remember(entries)
+        if Prefs.historyEnabled, !entries.isEmpty {
+            let history = history
+            Task { [weak self] in
+                do {
+                    let all = try await history.append(entries)
+                    self?.updateRuns(all)
+                } catch {
+                    Log.convert.error("history: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+        guard let text = run.toast else {
+            if runningJobs == 0 { toast.hide() }
+            return
+        }
+        let outputs = run.result.outputs
+        let reveal: (() -> Void)? = outputs.isEmpty ? nil : { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
+        let undo: (() -> Void)? = entries.contains(where: \.isUndoable) ? { [weak self] in
+            Task { await self?.undo(entries) }
+        } : nil
+        toast.show(text, style: run.result.errors.isEmpty ? .done : .failed, onClick: reveal, onUndo: undo)
     }
 
     func perform(_ action: RecentMenu.Action, on run: HistoryRun) {
