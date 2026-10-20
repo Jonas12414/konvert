@@ -12,7 +12,7 @@ struct KonvertApp: App {
             Image(systemName: "arrow.triangle.2.circlepath.circle")
         }
         Settings {
-            SettingsView(onHistoryOff: { [model = appDelegate.model] in model.clearHistory() })
+            SettingsView(onHistoryOff: { [model = appDelegate.model] in model.clearHistory() }, rules: appDelegate.model.rules)
         }
     }
 }
@@ -69,6 +69,11 @@ struct MenuContent: View {
             Button("Cancel running conversion") { model.cancelAll() }
         }
         Divider()
+        if !model.rules.rules.isEmpty {
+            // "Rules: 2 active · Pause all" / "Rules paused · Resume" (T17o; no line until a rule exists).
+            Button(model.rules.menuTitle) { model.rules.togglePause() }
+            Divider()
+        }
         if historyEnabled, !model.runs.isEmpty {
             // "IMG_2041.HEIC → JPG · 2 min ago" ▸ Reveal in Finder / Undo / Retry (failed runs show their error).
             Menu(RecentMenu.title) {

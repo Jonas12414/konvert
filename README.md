@@ -42,6 +42,39 @@ ignore them; Finder keeps listing them until they're unticked in System Settings
 - The history (the last 200 runs) stays on this Mac in `~/Library/Application Support/Konvert/history.jsonl`; nothing is
   uploaded. **Settings → History** turns it off, which also clears it; the toast's Undo keeps working.
 
+### Folder rules (automatic conversions)
+
+Konvert can watch folders you pick and convert new files in them by itself. **Settings → Rules** starts empty:
+nothing is watched until you add a rule there.
+
+- **Add Rule…:** choose the folder, which files (a kind such as "Photos and images", or extensions such as
+  `heic, heif`, and optionally a name pattern such as `Screenshot*`), what to do (any format from the ⇧ wheel or tool
+  from the ⇧⌥ wheel), where the result goes (next to the original, or a subfolder such as `Converted/`), and whether
+  the original is kept (the default) or moved to the Trash afterwards.
+- **What it takes:** only files that arrive in that folder (downloaded, copied, moved, saved) after you added the
+  rule, a couple of seconds after they're complete. Only the folder's own files, never its subfolders. Files Konvert
+  made, and anything in the rule's output subfolder, are never picked up, so nothing loops.
+- **What you see:** a toast per batch, like "3 photos → JPG in Downloads", with **Undo** (a button only; ⌘Z stays
+  with the app you're typing in). Undo moves the results to the Trash and, if the rule trashed the originals, puts
+  them back. The runs are in **Recent** too ("… · by a rule").
+- **Run on existing files now:** each rule in the list shows how many files already in the folder it would take, and
+  runs on them after a confirmation.
+- **Pausing:** the menu-bar menu shows **Rules: 2 active · Pause all** (click to pause, click again to resume). Rules
+  also wait on battery below 20 % and in Low Power Mode (both can be switched off in Settings → Rules); files that
+  arrive meanwhile are converted once the Mac is back on power.
+- Rules live in `~/Library/Application Support/Konvert/rules.json`, on this Mac only.
+
+Three rules worth adding (Konvert doesn't add them for you):
+
+| Rule | Folder | Files | Action | Output |
+|---|---|---|---|---|
+| HEIC → JPG | `~/Downloads` | extensions `heic, heif` | JPG | next to the original |
+| Screenshots → Compress | `~/Desktop` | extension `png`, name `Screenshot*` (on a German Mac: `Bildschirmfoto*`; both: `Screenshot*, Bildschirmfoto*`) | Compress | next to the original (or move the original to the Trash) |
+| Scans → Searchable PDF | the folder your scanner app saves to | kind PDFs | Searchable PDF | a subfolder such as `Searchable` |
+
+Point rules at folders where new files simply land. Don't aim them at folders that another tool or script already
+sorts or moves files in and out of.
+
 ### When the services don't show up
 macOS reads the services from the app when it launches (Konvert calls `NSUpdateDynamicServices()`), from
 /Applications and from a build started with `Scripts/run.sh` alike. If they're missing, run

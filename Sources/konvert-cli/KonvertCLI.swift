@@ -20,6 +20,12 @@ import PDFKit
 ///   konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
 ///                                               simulate a file-promise drag (Photos, Mail): both wheels for the
 ///                                               files' types; with --to/--tool, the drop into --out (default ~/Downloads)
+///   konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+///                     [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
+///                                               a folder rule (T17o) in this process: the same watcher, settle wait,
+///                                               loop guard and runner as the app, one line per run; no history, and
+///                                               originals only ever go to --trash-into (never the real Trash).
+///                                               Refuses ~/Downloads, ~/Desktop and ~/Documents: for test folders.
 @main
 struct KonvertCLI {
     static let engine = ConversionEngine.shared
@@ -38,6 +44,7 @@ struct KonvertCLI {
             case "tool": try await tool(args)
             case "matrix": try await matrix(args)
             case "promised": try await promised(args)
+            case "watch": try await watch(args)
             default: usage()
             }
         } catch {
@@ -317,6 +324,85 @@ struct KonvertCLI {
     /// File size, or the sum of the files inside for folder outputs (PDF pages).
     static func totalSize(of url: URL) -> Int { Int(FileSize.total(of: url)) }
 
+    /// `watch`: one folder rule, run in this process until `--seconds` pass.
+    static func watch(_ args: [String]) async throws {
+        var rest = args
+        let action: HistoryEntry.Action
+        if let id = take("--to", from: &rest) {
+            guard let format = Format.with(id: id) else { throw CLIError("unknown format \(id)") }
+            action = .format(format)
+        } else if let id = take("--tool", from: &rest) {
+            guard let tool = registry.tool(id: id) else { throw CLIError("unknown tool \(id)") }
+            action = .tool(tool)
+        } else {
+            throw CLIError("watch needs --to <format> or --tool <id>")
+        }
+        let extensions = take("--ext", from: &rest).map(RuleFilter.extensions(from:)) ?? []
+        let name = take("--name", from: &rest) ?? ""
+        let output = take("--subfolder", from: &rest).map(RuleOutput.subfolder) ?? .nextToOriginal
+        let trashInto = take("--trash-into", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let seconds = take("--seconds", from: &rest).flatMap(Double.init) ?? 30
+        let quiet = take("--quiet", from: &rest).flatMap(Double.init) ?? SettleDetector.defaultQuietPeriod
+        let verbose = takeFlag("--verbose", from: &rest)
+        guard rest.count == 1 else { throw CLIError("watch takes one folder") }
+        let folder = RulePaths.canonical(URL(fileURLWithPath: rest[0], isDirectory: true))
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw CLIError("no folder at \(folder.path)")
+        }
+        let home = RulePaths.canonical(FileManager.default.homeDirectoryForCurrentUser)
+        for personal in ["Downloads", "Desktop", "Documents"] {
+            let path = home.appendingPathComponent(personal).path
+            if folder.path == path || folder.path.hasPrefix(path + "/") {
+                throw CLIError("watch is for test folders; use the app's Settings → Rules for ~/\(personal)")
+            }
+        }
+        let rule = FolderRule(folder: folder, filter: RuleFilter(extensions: extensions, namePattern: name), action: action,
+                              output: output, original: trashInto == nil ? .keep : .trash)
+        if let problem = rule.problem() { throw CLIError(problem) }
+        let trash = FolderTrashCan(folder: trashInto ?? folder)
+        let watcher = RuleWatcher(timing: RuleWatcher.Timing(quietPeriod: quiet),
+                                  log: { line in
+                                      guard verbose else { return }
+                                      print("· \(line)")
+                                      fflush(stdout)
+                                  }) { rule, files in
+            let run = await RuleRunner.run(rule, on: files, trash: trash)
+            print(run.toast ?? "\(rule.title): nothing to do for \(files.count) file(s)")
+            for output in run.result.outputs { print("  → \(output.lastPathComponent)") }
+            fflush(stdout)
+            return run.result.outputs
+        }
+        print("watching \(folder.path) for \(Int(seconds)) s: \(rule.title) · \(rule.detail)")
+        fflush(stdout)
+        watcher.setRules([rule])
+        try await Task.sleep(for: .seconds(seconds))
+        watcher.stop()
+        print("stopped")
+    }
+
+    /// `watch --trash-into`: "the Trash" is a folder of your choosing (one slot per file), never the real one.
+    struct FolderTrashCan: TrashCan {
+        let folder: URL
+
+        func recycle(_ urls: [URL]) async -> TrashResult {
+            var moved: [URL: URL] = [:]
+            var failure: String?
+            for url in urls {
+                do {
+                    let slot = folder.appendingPathComponent(".konvert-trash/\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+                    let target = slot.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: url, to: target)
+                    moved[url] = target
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            return TrashResult(moved: moved, error: failure)
+        }
+    }
+
     struct CLIError: LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
@@ -347,6 +433,8 @@ struct KonvertCLI {
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
                konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
+               konvert-cli watch <folder> (--to <format> | --tool <id>) [--ext heic,heif] [--name 'Screenshot*']
+                   [--subfolder Converted] [--trash-into <dir>] [--seconds 30] [--quiet 2] [--verbose]
         """)
         exit(2)
     }

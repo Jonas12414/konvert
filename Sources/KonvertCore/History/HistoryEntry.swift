@@ -51,6 +51,20 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// An original a folder rule moved to the Trash after converting it (T17o, "move the original to the Trash"): where
+    /// it was, where it went, and the Trash copy as it was right after. Undo puts it back.
+    public struct Trashed: Codable, Sendable, Equatable {
+        public var path: String
+        public var trashPath: String
+        public var file: FileIdentity
+
+        public init(path: String, trashPath: String, file: FileIdentity) {
+            self.path = path
+            self.trashPath = trashPath
+            self.file = file
+        }
+    }
+
     public var id: UUID
     public var time: Date
     public var batch: UUID
@@ -67,10 +81,15 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
     public var promised: Bool
     /// When Undo moved the outputs to the Trash (an "undone" line in the log).
     public var undone: Date?
+    /// Originals a folder rule moved to the Trash after this run (T17o).
+    public var trashedInputs: [Trashed]
+    /// The folder rule that ran this, if any (T17o); nil for a drop, a service or the menu-bar icon.
+    public var rule: UUID?
 
     public init(id: UUID = UUID(), time: Date = Date(), batch: UUID, action: Action, inputs: [String],
                 outputs: [Output] = [], replaced: [Replaced] = [], result: Result, message: String? = nil,
-                place: String? = nil, promised: Bool = false, undone: Date? = nil) {
+                place: String? = nil, promised: Bool = false, undone: Date? = nil, trashedInputs: [Trashed] = [],
+                rule: UUID? = nil) {
         self.id = id
         self.time = time
         self.batch = batch
@@ -83,10 +102,13 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         self.place = place
         self.promised = promised
         self.undone = undone
+        self.trashedInputs = trashedInputs
+        self.rule = rule
     }
 
     enum CodingKeys: String, CodingKey {
         case id, time, batch, action, inputs, outputs, replaced, result, message, place, promised, undone
+        case trashedInputs = "trashed", rule
     }
 
     public init(from decoder: any Decoder) throws {
@@ -103,10 +125,31 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
         place = try container.decodeIfPresent(String.self, forKey: .place)
         promised = try container.decodeIfPresent(Bool.self, forKey: .promised) ?? false
         undone = try container.decodeIfPresent(Date.self, forKey: .undone)
+        trashedInputs = try container.decodeIfPresent([Trashed].self, forKey: .trashedInputs) ?? []
+        rule = try container.decodeIfPresent(UUID.self, forKey: .rule)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(time, forKey: .time)
+        try container.encode(batch, forKey: .batch)
+        try container.encode(action, forKey: .action)
+        try container.encode(inputs, forKey: .inputs)
+        try container.encode(outputs, forKey: .outputs)
+        try container.encode(replaced, forKey: .replaced)
+        try container.encode(result, forKey: .result)
+        try container.encodeIfPresent(message, forKey: .message)
+        try container.encodeIfPresent(place, forKey: .place)
+        try container.encode(promised, forKey: .promised)
+        try container.encodeIfPresent(undone, forKey: .undone)
+        // Only rule runs carry these, so the lines of ordinary runs stay as they were.
+        if !trashedInputs.isEmpty { try container.encode(trashedInputs, forKey: .trashedInputs) }
+        try container.encodeIfPresent(rule, forKey: .rule)
     }
 
     /// Whether Undo has anything to act on: files made, or originals to put back.
-    public var isUndoable: Bool { undone == nil && (!outputs.isEmpty || !replaced.isEmpty) }
+    public var isUndoable: Bool { undone == nil && (!outputs.isEmpty || !replaced.isEmpty || !trashedInputs.isEmpty) }
 
     /// One entry per item of `result`, the outputs' identities read now (right after the run). Reads every output's
     /// metadata (and walks folders), so call it off the main thread.
@@ -184,10 +227,14 @@ public struct HistoryRun: Sendable, Equatable, Identifiable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The Recent menu's line: "IMG_2041.HEIC → JPG · 2 min ago".
+    /// The Recent menu's line: "IMG_2041.HEIC → JPG · 2 min ago", "3 files → JPG · by a rule · just now".
     public func menuTitle(now: Date) -> String {
-        ([title] + [status].compactMap { $0 } + [Self.relative(time, now: now)]).joined(separator: " · ")
+        ([title] + [status].compactMap { $0 } + (isRuleRun ? ["by a rule"] : []) + [Self.relative(time, now: now)])
+            .joined(separator: " · ")
     }
+
+    /// A folder rule made this run (T17o), not a drop.
+    public var isRuleRun: Bool { entries[0].rule != nil }
 
     /// The first failure's message, shown above Retry.
     public var error: String? {

@@ -4,4 +4,6 @@ import os
 enum Log {
     static let drag = Logger(subsystem: "online.jonasjancke.konvert", category: "drag")
     static let convert = Logger(subsystem: "online.jonasjancke.konvert", category: "convert")
+    /// Folder rules (T17o): what the watcher saw, skipped and ran.
+    static let rules = Logger(subsystem: "online.jonasjancke.konvert", category: "rules")
 }

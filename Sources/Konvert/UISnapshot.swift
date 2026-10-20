@@ -304,13 +304,113 @@ enum UISnapshot {
         writeRecentMenu(to: folder)
         writeToastClickCheck(to: folder.appendingPathComponent("toast-clicks.txt"))
         // Settings with the "Ways in" section (reads the current preferences, changes nothing).
-        let settings = NSHostingView(rootView: SettingsView())
+        let settings = NSHostingView(rootView: GeneralSettingsView())
         let settingsWindow = NSWindow(contentRect: NSRect(origin: .zero, size: settings.fittingSize), styleMask: .borderless,
                                       backing: .buffered, defer: false)
         settingsWindow.appearance = NSAppearance(named: .darkAqua)
         settingsWindow.contentView = settings
         settings.layoutSubtreeIfNeeded()
         write(settings, to: folder, as: "settings-ways-in")
+        writeRules(to: folder)
+    }
+
+    // MARK: folder rules (T17o)
+
+    /// The three rules the README suggests, on made-up paths (nothing is read or watched).
+    static func sampleRules() -> [FolderRule] {
+        let created = Date(timeIntervalSince1970: 1_760_950_000)
+        return [
+            FolderRule(folder: URL(fileURLWithPath: "/Users/you/Downloads"), filter: RuleFilter(extensions: ["heic", "heif"]),
+                       action: .format(.jpg), created: created),
+            FolderRule(folder: URL(fileURLWithPath: "/Users/you/Desktop"),
+                       filter: RuleFilter(extensions: ["png"], namePattern: "Screenshot*, Bildschirmfoto*"),
+                       action: .tool(CompressTool()), original: .trash, created: created),
+            FolderRule(folder: URL(fileURLWithPath: "/Users/you/Scans"), filter: RuleFilter(kinds: [.pdfs]),
+                       action: .tool(SearchablePDFTool()), output: .subfolder("Searchable"), isEnabled: false, created: created),
+        ]
+    }
+
+    private static func writeHosted(_ view: some View, to folder: URL, as name: String) {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        write(host, to: folder, as: name)
+    }
+
+    /// Settings → Rules (empty, three rules, waiting on the battery), the editor, the menu-bar line and the toasts.
+    private static func writeRules(to folder: URL) {
+        let rules = sampleRules()
+        let counts = [rules[0].id: 12, rules[1].id: 3, rules[2].id: 0]
+        writeHosted(RulesSettingsView(rules: .preview([])), to: folder, as: "settings-rules-empty")
+        writeHosted(RulesSettingsView(rules: .preview(rules, existing: counts)), to: folder, as: "settings-rules-three")
+        writeHosted(RulesSettingsView(rules: .preview(rules, existing: counts, powerPause: "on battery at 15 %")),
+                    to: folder, as: "settings-rules-waiting-battery")
+        writeHosted(RuleEditor(draft: RuleDraft(rules[0], isNew: true), onSave: { _ in }, onCancel: {}), to: folder,
+                    as: "rule-editor-new-heic-jpg")
+        writeHosted(RuleEditor(draft: RuleDraft(rules[1], isNew: false), onSave: { _ in }, onCancel: {}), to: folder,
+                    as: "rule-editor-screenshots-trash")
+        writeHosted(RuleEditor(draft: RuleDraft(nil, isNew: true), onSave: { _ in }, onCancel: {}), to: folder,
+                    as: "rule-editor-blank")
+
+        let states: [(name: String, title: String)] = [
+            ("menu-rules-active", RulesMenu.title(active: 2, pausedByUser: false, powerPause: nil)),
+            ("menu-rules-paused", RulesMenu.title(active: 2, pausedByUser: true, powerPause: nil)),
+            ("menu-rules-waiting", RulesMenu.title(active: 2, pausedByUser: false, powerPause: "on battery at 15 %")),
+        ]
+        var report = ["Menu-bar line (shown only while a rule exists; a click toggles Pause all):"]
+        for state in states {
+            report.append("  \(state.title)")
+            let rows: [MenuDrawing.Row] = [
+                .init("Enabled", checked: true), .init("Hold ⇧ while dragging files", enabled: false),
+                .init("Hold ⇧⌥ for tools", enabled: false), .separator,
+                .init(state.title, highlighted: true), .separator,
+                .init(RecentMenu.title, submenu: true), .separator,
+                .init("Settings…", shortcut: "⌘,"), .init("Quit Konvert", shortcut: "⌘Q"),
+            ]
+            let drawing = MenuDrawing(rows: rows, width: 400)
+                .padding(12)
+                .background(Color(nsColor: .darkGray))
+            writeHosted(drawing, to: folder, as: state.name)
+        }
+
+        // The toasts of rule runs, built by RuleRun.toast from real results (the files don't exist).
+        let downloads = rules[0]
+        let photos = (2041...2043).map { URL(fileURLWithPath: "/Users/you/Downloads/IMG_\($0).HEIC") }
+        let jpgs = photos.map { $0.deletingPathExtension().appendingPathExtension("jpg") }
+        let batch = BatchResult(outputs: jpgs, items: zip(photos, jpgs).map { BatchItem(inputs: [$0], outputs: [$1], status: .ok) })
+        let done = RuleRun(rule: downloads, inputs: photos, result: batch, entries: [], trashed: [], trashError: nil)
+        let shots = (1...2).map { URL(fileURLWithPath: "/Users/you/Desktop/Screenshot 2026-10-20 at 09.4\($0).12.png") }
+        let compressed = shots.map { URL(fileURLWithPath: $0.deletingPathExtension().path + " (compressed).png") }
+        let trashed = RuleRun(rule: rules[1], inputs: shots, result: BatchResult(
+            outputs: compressed, items: zip(shots, compressed).map { BatchItem(inputs: [$0], outputs: [$1], status: .ok) }),
+            entries: [], trashed: shots, trashError: nil)
+        let broken = URL(fileURLWithPath: "/Users/you/Downloads/IMG_2044.HEIC")
+        let failed = RuleRun(rule: downloads, inputs: photos + [broken], result: BatchResult(
+            outputs: jpgs, errors: ["Couldn't read IMG_2044.HEIC"],
+            items: zip(photos, jpgs).map { BatchItem(inputs: [$0], outputs: [$1], status: .ok) }
+                + [BatchItem(inputs: [broken], status: .failed("Couldn't read IMG_2044.HEIC"))]),
+            entries: [], trashed: [], trashError: nil)
+        let toasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?, undo: Bool)] = [
+            ("toast-rule-working", "Downloads rule: converting 3 files to JPG… 40 %", .working, .clickToCancel, false),
+            ("toast-rule-done-undo", done.toast ?? "", .done, .reveal, true),
+            ("toast-rule-originals-trashed-undo", trashed.toast ?? "", .done, .reveal, true),
+            ("toast-rule-partly-failed-undo", failed.toast ?? "", .failed, nil, true),
+        ]
+        report.append("Toasts:")
+        for toast in toasts {
+            report.append("  \(toast.name): \(toast.text)")
+            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo,
+                                 showsUndoKey: false), to: folder, as: toast.name)
+        }
+        report.append("  (Undo is a button only: no ⌘Z hot key for a toast nobody asked for)")
+        report.append("Rules (sample):")
+        for rule in rules { report.append("  \(rule.title) · \(rule.detail)") }
+        try? (report.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("rules.txt"), atomically: true,
+                                                            encoding: .utf8)
     }
 }
 
