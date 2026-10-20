@@ -12,7 +12,8 @@ struct KonvertApp: App {
             Image(systemName: "arrow.triangle.2.circlepath.circle")
         }
         Settings {
-            SettingsView(onHistoryOff: { [model = appDelegate.model] in model.clearHistory() }, rules: appDelegate.model.rules)
+            SettingsView(onHistoryOff: { [model = appDelegate.model] in model.clearHistory() }, rules: appDelegate.model.rules,
+                         wheel: appDelegate.wheelSettings)
         }
     }
 }
@@ -20,6 +21,8 @@ struct KonvertApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    /// Settings → Wheel; "Use my most-used" reads the model's history.
+    lazy var wheelSettings = WheelSettingsModel.live(usage: { [model] in await model.wheelUsage() })
     private lazy var services = ServiceProvider(model: model)
     private let menuBarDrop = MenuBarDrop()
 

@@ -12,6 +12,8 @@ struct WheelContent {
     /// Slices these files can't use, by index, with the reason ("no audio track"). Runs in the background once the
     /// wheel is visible (ffprobe, cached); the slices grey out when it answers.
     var probe: (@Sendable () async -> [Int: String])?
+    /// How many of the first slices are pinned to the inner ring (Settings → Wheel, T17t).
+    var pinned = 0
 }
 
 /// Borderless panels can't become key by default. Click mode needs the keys (arrows, Return, digits, Esc); the panel
@@ -128,7 +130,7 @@ final class WheelController {
         generation += 1
         let token = generation
         let oldSide = view.layout.diameter
-        view.configure(labels: content.labels, caption: content.caption, clickMode: interaction.isClick)
+        view.configure(labels: content.labels, caption: content.caption, clickMode: interaction.isClick, pinned: content.pinned)
         if panel.isVisible, view.layout.diameter != oldSide {
             place(centeredAt: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
         }
@@ -262,11 +264,12 @@ final class WheelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("WheelView is code-only") }
 
-    func configure(labels: [String], caption: String, clickMode: Bool = false) {
+    /// - Parameter pinned: the first slices pinned to the inner ring in Settings → Wheel (`WheelLayout`).
+    func configure(labels: [String], caption: String, clickMode: Bool = false, pinned: Int = 0) {
         self.labels = Array(labels.prefix(WheelLayout.maxSlices))
         self.caption = caption
         self.clickMode = clickMode
-        layout = WheelLayout(sliceCount: self.labels.count)
+        layout = WheelLayout(sliceCount: self.labels.count, pinned: min(pinned, self.labels.count))
         unavailable = [:]
         arming.reset()
         picker = WheelPicker(sliceCount: self.labels.count)

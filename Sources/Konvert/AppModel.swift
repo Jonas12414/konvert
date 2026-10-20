@@ -95,7 +95,8 @@ final class AppModel {
     /// The format or tools wheel for files on disk: the same slices whichever way the files came in.
     private func wheelContent(for urls: [URL], mode: WheelMode) -> WheelContent? {
         if mode == .tools {
-            return toolWheel(registry.tools(for: urls), count: urls.count, probing: urls)
+            return toolWheel(registry.tools(for: urls), types: urls.compactMap(ConversionEngine.contentType(of:)),
+                             count: urls.count, probing: urls)
         }
         return formatWheel(engine.formats(for: urls) + engine.packFormats(for: urls),
                            types: urls.compactMap(ConversionEngine.contentType(of:)), count: urls.count, probing: urls)
@@ -104,7 +105,7 @@ final class AppModel {
     /// Photos, Mail, Safari: the files don't exist yet, so the wheel is built from the promised types (no probe).
     private func presentWheel(forPromised types: [UTType], mode: WheelMode, at point: NSPoint) {
         let tools = { [weak self] in
-            self?.toolWheel(self?.registry.tools(forTypes: types) ?? [], count: types.count, probing: nil)
+            self?.toolWheel(self?.registry.tools(forTypes: types) ?? [], types: types, count: types.count, probing: nil)
         }
         let content = mode == .tools ? tools()
             : formatWheel(engine.formats(forTypes: types), types: types, count: types.count, probing: nil)
@@ -114,8 +115,10 @@ final class AppModel {
     }
 
     /// - Parameter urls: files to probe for slices they can't use (a silent video → no MP3); nil for promised files.
+    /// Settings → Wheel (T17t) hides, orders and pins the slices after the type filter, per kind of dragged file.
     private func formatWheel(_ formats: [Format], types: [UTType], count: Int, probing urls: [URL]?) -> WheelContent? {
-        let formats = Array(Prefs.wheelFilter.visible(formats, for: types).prefix(WheelLayout.maxSlices))
+        let arranged = Prefs.wheelFilter.formats(formats, for: types)
+        let formats = Array(arranged.items.prefix(WheelLayout.maxSlices))
         guard !formats.isEmpty else { return nil }
         let engine = engine
         return WheelContent(
@@ -130,11 +133,13 @@ final class AppModel {
                         unavailable[formats[index]].map { (index, $0) }
                     })
                 }
-            })
+            },
+            pinned: min(arranged.pinned, formats.count))
     }
 
-    private func toolWheel(_ tools: [any Tool], count: Int, probing urls: [URL]?) -> WheelContent? {
-        let tools = Array(tools.prefix(WheelLayout.maxSlices))
+    private func toolWheel(_ tools: [any Tool], types: [UTType], count: Int, probing urls: [URL]?) -> WheelContent? {
+        let arranged = Prefs.wheelFilter.tools(tools, for: types)
+        let tools = Array(arranged.items.prefix(WheelLayout.maxSlices))
         guard !tools.isEmpty else { return nil }
         let registry = registry
         let ids = tools.map(\.id)
@@ -150,7 +155,8 @@ final class AppModel {
                         unavailable[ids[index]].map { (index, $0) }
                     })
                 }
-            })
+            },
+            pinned: min(arranged.pinned, tools.count))
     }
 
     // MARK: ways in without the gesture (Finder services, drops on the menu-bar icon)
@@ -463,6 +469,14 @@ final class AppModel {
     }
 
     // MARK: history, undo, retry
+
+    /// "Use my most-used" (Settings → Wheel, T17t): how often each slice was picked, from the history (none while
+    /// it's off).
+    func wheelUsage() async -> WheelUsage {
+        guard Prefs.historyEnabled else { return WheelUsage() }
+        let history = history
+        return WheelUsage(await history.load())
+    }
 
     private func loadHistory() {
         guard Prefs.historyEnabled else { return }

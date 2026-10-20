@@ -3,7 +3,9 @@ import Foundation
 
 /// Geometry of the ⇧ / ⇧⌥ wheel: one ring for up to 10 slices, two rings above that, with the first six slices
 /// (the most used formats, which each converter lists first) on the inner ring and the rest outside, so no slice gets
-/// too thin to hit. Slice 0 of each ring is centred at 12 o'clock, the others follow clockwise.
+/// too thin to hit. Slices pinned in Settings → Wheel (T17t, `pinned`, always the first ones) make up the inner ring
+/// instead: 3 to 8 of them, the next slices filling up to 3, and never more than 14 outside.
+/// Slice 0 of each ring is centred at 12 o'clock, the others follow clockwise.
 /// Pure math: `WheelView` draws it, the tests check it.
 public struct WheelLayout: Sendable, Equatable {
     public struct Ring: Sendable, Equatable {
@@ -19,8 +21,14 @@ public struct WheelLayout: Sendable, Equatable {
 
     /// More slices than this get a second ring.
     public static let maxSingleRing = 10
-    /// Slices on the inner ring when there are two.
+    /// Slices on the inner ring when there are two and none are pinned.
     public static let innerRingCount = 6
+    /// The inner ring's size with pinned slices: at least this many (the next slices fill up)…
+    public static let minInnerRing = 3
+    /// …and at most this many (more pins go outside, still first there).
+    public static let maxInnerRing = 8
+    /// The outer ring never takes more than this (`maxSlices` - `innerRingCount`).
+    public static let maxOuterRing = 14
     /// The wheel shows at most this many slices (6 inside, 14 outside).
     public static let maxSlices = 20
     /// Margin around the drawn wheel that still belongs to the view, and so still counts as a hit on the outer ring.
@@ -32,18 +40,27 @@ public struct WheelLayout: Sendable, Equatable {
     /// Side of the square view: the outer ring plus `hitMargin` on every side.
     public let diameter: CGFloat
 
-    public init(sliceCount: Int) {
+    /// - Parameter pinned: how many of the first slices are pinned to the inner ring (Settings → Wheel); 0 = the first
+    ///   `innerRingCount`. Only matters with two rings.
+    public init(sliceCount: Int, pinned: Int = 0) {
         let count = min(max(sliceCount, 0), Self.maxSlices)
         holeRadius = 50
         if count > Self.maxSingleRing {
+            let inner = Self.innerCount(sliceCount: count, pinned: pinned)
             rings = [
-                Ring(slices: 0..<Self.innerRingCount, innerRadius: 50, outerRadius: 125),
-                Ring(slices: Self.innerRingCount..<count, innerRadius: 129, outerRadius: 205),
+                Ring(slices: 0..<inner, innerRadius: 50, outerRadius: 125),
+                Ring(slices: inner..<count, innerRadius: 129, outerRadius: 205),
             ]
         } else {
             rings = [Ring(slices: 0..<count, innerRadius: 50, outerRadius: 165)]
         }
         diameter = 2 * (rings[rings.count - 1].outerRadius + Self.hitMargin)
+    }
+
+    /// Slices on the inner ring of a two-ring wheel with `pinned` pinned slices first.
+    public static func innerCount(sliceCount: Int, pinned: Int) -> Int {
+        guard pinned > 0 else { return innerRingCount }
+        return max(min(max(pinned, minInnerRing), maxInnerRing), sliceCount - maxOuterRing)
     }
 
     public var sliceCount: Int { rings[rings.count - 1].slices.upperBound }
