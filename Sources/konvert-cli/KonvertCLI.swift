@@ -102,6 +102,10 @@ struct KonvertCLI {
                 switch try await registry.run(tool, on: file, options: .init(quality: quality, progress: progress), into: out) {
                 case .file(let result):
                     if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start))) } else { print(result.path) }
+                case .noted(let result, let note):
+                    // Remove blank pages: "removed 2 of 10 pages", Extract images: "12 images".
+                    if json { printJSON(.init(ok: true, output: result.path, ms: millis(since: start), note: note)) }
+                    else { print("\(result.path)  (\(note))") }
                 case .text(let text):
                     if json { printJSON(.init(ok: true, ms: millis(since: start), text: text)) } else { print(text) }
                 }
@@ -262,12 +266,14 @@ struct KonvertCLI {
                                                              forceIsolation: true)
                 row["ok"] = true; row["ms"] = millis(since: start)
                 switch outcome {
-                case .file(let result):
+                case .file(let result), .noted(let result, _):
                     let size = totalSize(of: result)
                     row["bytes"] = size
+                    if let note = outcome.note { row["note"] = note }
                     if !json {
                         print(String(format: "  ok   %-18@ %6.0f ms  %@", label, Date().timeIntervalSince(start) * 1000,
-                                     ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)))
+                                     ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                              + (outcome.note.map { "  \($0)" } ?? ""))
                     }
                 case .text(let text):
                     // The text itself may be private (a ticket URL); the matrix only records its length.

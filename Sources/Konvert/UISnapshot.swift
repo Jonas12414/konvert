@@ -236,6 +236,10 @@ enum UISnapshot {
             ("24-tools-pdf-trim-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Trim borders"), nil),
             ("25-tools-tiff-smaller-png-armed", tiffTools, "Tools · 1 file", [:], tiffTools.firstIndex(of: "Smaller PNG"), nil),
             ("26-tools-video-trim-armed", videoTools, "Tools · 1 file", [:], videoTools.firstIndex(of: "Trim…"), nil),
+            // T17q: the PDF page tools. 13 slices for a PDF, so two rings: the page chores inside, the rest outside.
+            ("27-tools-pdf-split-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Split pages"), nil),
+            ("28-tools-pdf-remove-blank-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Remove blank pages"), nil),
+            ("29-tools-pdf-extract-images-armed", pdfTools, "Tools · 1 file", [:], pdfTools.firstIndex(of: "Extract images"), nil),
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for item in cases {
@@ -264,6 +268,14 @@ enum UISnapshot {
             write(view, to: folder, as: item.name)
         }
         writeServicesReport(to: folder.appendingPathComponent("services.txt"))
+        // T17q: the PDF tool wheel's slices and rings, as the wheel lays them out.
+        let pdfLayout = WheelLayout(sliceCount: pdfTools.count)
+        let rings = pdfLayout.rings.enumerated().map { index, ring in
+            "\(pdfLayout.rings.count == 1 ? "ring" : index == 0 ? "inner" : "outer") (\(ring.slices.count)): "
+                + ring.slices.map { pdfTools[$0] }.joined(separator: ", ")
+        }
+        try? (["PDF tools: \(pdfTools.count) slices, \(pdfLayout.rings.count) ring(s)"] + rings).joined(separator: "\n")
+            .appending("\n").write(to: folder.appendingPathComponent("tools-pdf.txt"), atomically: true, encoding: .utf8)
         let toasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?)] = [
             ("toast-working", "Converting to MP4… 34 %", .working, .cancel),
             ("toast-done", "IMG_0042.jpg · 2.4 MB", .done, .reveal),
@@ -280,6 +292,9 @@ enum UISnapshot {
             ("toast-png-compressed", "Screenshot 2026-10-20 at 09.41.12 (compressed).png · 334 KB", .done, .reveal),
             ("toast-no-border", "No border to trim in Screenshot 2026-10-20 at 09.41.12.png", .info, nil),
             ("toast-sdr-progress", "Converting to SDR MP4… 42 %", .working, .cancel),
+            // T17q.
+            ("toast-pdf-no-blank-pages", "No blank pages in Brief.pdf", .info, nil),
+            ("toast-pdf-split-progress", "Split pages… 60 %", .working, .cancel),
         ]
         for toast in toasts {
             writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint), to: folder, as: toast.name)
@@ -300,6 +315,10 @@ enum UISnapshot {
             ("toast-undone", undone.toast, .done, nil, false),
             ("toast-undo-left-alone", leftAlone.toast, .info, nil, false),
             ("toast-undo-nothing", nothing.toast, .info, nil, false),
+            // T17q: the page tools' results, with Undo (a folder goes to the Trash as a whole).
+            ("toast-pdf-no-blanks-undo", "Scan 2026-10-20 (no blanks).pdf · removed 4 of 12 pages · 1.8 MB", .done, .reveal, true),
+            ("toast-pdf-split-undo", "Vertrag pages · 3.1 MB", .done, .reveal, true),
+            ("toast-pdf-extract-images-undo", "Katalog images · 12 images · 8.4 MB", .done, .reveal, true),
         ]
         for toast in undoToasts {
             writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),

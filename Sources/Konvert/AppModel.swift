@@ -407,6 +407,8 @@ final class AppModel {
         }
         var done = outputs.count == 1 ? outputs[0].lastPathComponent : "\(outputs.count) files → \(label)"
         if let place { done += outputs.count == 1 ? " → \(place)" : " in \(place)" }
+        // Remove blank pages: "Scan (no blanks).pdf · removed 2 of 10 pages · 1.2 MB" (one file; not for batches).
+        if result.notes.count == 1 { done += " · " + result.notes[0] }
         done += " · " + FileSize.formatted(FileSize.total(of: outputs))
         if !result.skipped.isEmpty { done += " (\(result.skipped.count) skipped: nothing to gain)" }
         toast.show(done, style: .done, onClick: reveal, onUndo: undo)
