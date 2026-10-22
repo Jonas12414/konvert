@@ -314,7 +314,13 @@ final class AppModel {
         guard !urls.isEmpty else { return }
         // Trim… and Rename… ask first: their window, then the export runs like any tool (toast, Undo, history).
         if tool.id == SlideshowTool.toolID { return openSlideshow(urls) }
+        if tool.id == FitTool.customID { return askFitSize(urls) }
         if tool.isInteractive { return tool.opensForSelection ? openRename(urls) : openTrim(urls[0], tool: tool) }
+        start(tool, on: urls)
+    }
+
+    /// A tool as a job: toast progress, cancel, history, Undo.
+    private func start(_ tool: any Tool, on urls: [URL]) {
         showWorking(Self.workingLabel(urls.count, tool))
         let options = conversionOptions(quality: Prefs.toolQuality, reportingProgress: urls.count == 1 || tool.combinesSelection)
         let registry = registry
@@ -322,6 +328,35 @@ final class AppModel {
             let result = await registry.runAll(tool, on: urls, options: options, maxParallel: Self.maxParallel)
             self?.finish(result, action: .tool(tool), toolID: tool.id)
         }
+    }
+
+    // MARK: Fit to size… (T17y)
+
+    /// Fit to size…: a small prompt for the limit (the last one typed is remembered), then the tool like WhatsApp/Mail.
+    private func askFitSize(_ urls: [URL]) {
+        let alert = NSAlert()
+        alert.messageText = urls.count == 1 ? "Fit “\(urls[0].lastPathComponent)” to what size?" : "Fit \(urls.count) files to what size?"
+        alert.informativeText = "Konvert makes a copy no bigger than this, next to the original: videos as MP4, photos as "
+            + "JPEG, PDFs as PDF. For example 10 MB, 500 KB or 1.5 GB."
+        let field = NSTextField(string: Prefs.fitCustomSize)
+        field.placeholderString = "10 MB"
+        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Fit")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        let answer = alert.runModal()
+        if NSApp.windows.allSatisfy({ !$0.isVisible || $0 is NSPanel }) { NSApp.deactivate() }
+        guard answer == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let bytes = FitTool.parseSize(text) else {
+            toast.show("“\(text)” isn't a size. Try 10 MB or 500 KB", style: .failed)
+            return
+        }
+        Prefs.fitCustomSize = text
+        Log.convert.notice("fit to size: \(urls.count) item(s), \(bytes) bytes")
+        start(FitTool(.custom, bytes: bytes), on: urls)
     }
 
     // MARK: Trim… (T17p)
@@ -487,9 +522,13 @@ final class AppModel {
         if let place { done += outputs.count == 1 ? " → \(place)" : " in \(place)" }
         // Remove blank pages: "Scan (no blanks).pdf · removed 2 of 10 pages · 1.2 MB" (one file; not for batches).
         if result.notes.count == 1 { done += " · " + result.notes[0] }
-        done += " · " + FileSize.formatted(FileSize.total(of: outputs))
+        // Fit for… (T17y): the note already is the size, "14.8 MB ✓ fits".
+        let fit = toolID.hasPrefix("fit-")
+        if !(fit && result.notes.count == 1) { done += " · " + FileSize.formatted(FileSize.total(of: outputs)) }
         if !result.skipped.isEmpty { done += " (\(result.skipped.count) skipped: nothing to gain)" }
-        toast.show(done, style: .done, onClick: reveal, onUndo: undo)
+        // "✗ still over …": the smallest result is kept, but it's not what was asked for.
+        let missed = fit && result.notes.contains { $0.contains("✗") }
+        toast.show(done, style: missed ? .info : .done, onClick: reveal, onUndo: undo)
         if Prefs.playSound { NSSound(named: "Pop")?.play() }
         if Prefs.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
     }

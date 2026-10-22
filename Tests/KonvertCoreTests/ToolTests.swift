@@ -165,23 +165,25 @@ enum ToolFixture {
     @Test func offersToolsByKindAndSize() async throws {
         let dir = try Fixture.directory()
         let small = try Fixture.image(.png, name: "small", in: dir)
-        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
+        // Fit to size… (T17y) for every photo, PDF and video; WhatsApp/Mail only once a file is too big for them.
+        #expect(ids([small]) == ["compress", "resize-50", "rotate-right", "strip-metadata", "trim", "fit-custom"] + Self.textTools)
 
         let big = try Fixture.image(.jpg, name: "big", width: 3000, height: 2000, in: dir)
-        #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"]
-            + Self.textTools)
-        // The fullest photo wheel: 12 slices since Rename… (T17s) and Scans → searchable PDF (T17v), so two rings.
-        #expect(ids([big]).count == 12)
+        #expect(ids([big]) == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata",
+                               "fit-custom"] + Self.textTools)
+        // The fullest photo wheel: 13 slices since Rename… (T17s), Scans → searchable PDF (T17v) and Fit to size… (T17y),
+        // so two rings.
+        #expect(ids([big]).count == 13)
 
         let pdf = try ToolFixture.scanPDF(in: dir)
         // T17q's page tools: 13 slices, two rings (see PDFPageToolTests).
         #expect(ids([pdf]) == ["compress", "split-pages", "rotate-right", "rotate-180", "remove-blank", "reverse-pages",
-                               "extract-images", "strip-metadata", "trim"] + Self.textTools)
+                               "extract-images", "strip-metadata", "trim", "fit-custom"] + Self.textTools)
         // A selection gets the tools every file supports.
-        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata", "trim"] + Self.textTools)
+        #expect(ids([small, pdf]) == ["compress", "rotate-right", "strip-metadata", "trim", "fit-custom"] + Self.textTools)
         // BMP can be resized, rotated, trimmed and made a smaller PNG, but there is nothing to compress or strip.
-        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["png-smaller", "resize-50", "rotate-right", "trim"]
-            + Self.textTools)
+        #expect(ids([try Fixture.image(.bmp, name: "old", in: dir)]) == ["png-smaller", "resize-50", "rotate-right", "trim",
+                                                                          "fit-custom"] + Self.textTools)
 
         let txt = dir.appendingPathComponent("notes.txt")
         try Data("hi".utf8).write(to: txt)
@@ -191,17 +193,20 @@ enum ToolFixture {
         #expect(ids([]).isEmpty)
     }
 
+    /// A promised file's size is unknown until the drop: Fit for WhatsApp and Mail are offered (and skip a file that
+    /// already fits), Fit to size… isn't (it asks first).
     @Test func promisedTypesGetToolsWithoutAFile() {
         #expect(registry.tools(forTypes: [.jpeg]).map(\.id)
-            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata"] + Self.promisedTextTools)
+            == ["compress", "resize-50", "resize-2048", "resize-1080", "rotate-right", "strip-metadata", "fit-whatsapp",
+                "fit-mail"] + Self.promisedTextTools)
         #expect(registry.tools(forTypes: [.plainText]).isEmpty)
         #expect(registry.tools(forTypes: [.jpeg, .pdf]).map(\.id)
-            == ["compress", "rotate-right", "strip-metadata"] + Self.promisedTextTools)
+            == ["compress", "rotate-right", "strip-metadata", "fit-whatsapp", "fit-mail"] + Self.promisedTextTools)
         if MediaConverter.available {
             // Trim… opens a window, so a promised clip (it only arrives at the drop) doesn't get it; Speed it does.
             #expect(registry.tools(forTypes: [.quickTimeMovie]).map(\.id)
                 == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata",
-                    "speed-0.5x", "speed-1.5x", "speed-2x"])
+                    "speed-0.5x", "speed-1.5x", "speed-2x", "fit-whatsapp", "fit-mail"])
         }
     }
 

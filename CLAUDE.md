@@ -23,6 +23,9 @@ Scans → searchable PDF (T17v): ⇧⌥ on photos and/or PDFs → one `<first> (
 time for camera names), upright (EXIF, then Vision's text direction), cropped + straightened (document segmentation +
 perspective correction, Settings toggle, default on), A4 width JPEG 0.8, blank pages dropped, OCR text layer; toast
 "4 pages · 1 blank removed · searchable", one Undo. Also for one photo, in folder rules (one PDF per batch) and the CLI.
+Fit for… (T17y): ⇧⌥ on a photo, PDF or MOV/MP4/M4V → "WhatsApp 16 MB" / "Mail 20 MB" (only while the file is bigger)
+or "Fit to size…" (a prompt for the size, remembered in `Prefs.fitCustomSize`) → `<name> (WhatsApp).mp4|.jpg|.pdf` at
+most that size; toast "14.8 MB ✓ fits", or the smallest result kept with "✗ still over … at the lowest quality".
 Slideshow… (T17x): ⇧⌥ on two or more photos and/or MOV/MP4/M4V clips → a small window (order capture date/name, 2/3/5 s
 per photo, cut or 0.5 s crossfade, Ken Burns, 1080p/720p/square 1080, MP4 or GIF) → one `<first> (slideshow).mp4|.gif`
 (H.264 VideoToolbox 30 fps, or GIF palettegen 15 fps) as a job with progress, Cancel, history and one Undo. Not for one
@@ -90,6 +93,9 @@ $(Scripts/swift.sh build --show-bin-path)/konvert-cli slideshow a.jpg b.heic c.m
 KONVERT_SCAN_SAMPLES=<dir> Scripts/test.sh --filter writesScanSamplesWhenAsked   # T17v: Brief 1/2/3/10.jpg (letter,
 #   blank, upside down, photographed at an angle), camera/IMG_010x.jpg (EXIF times out of name order), Post.pdf
 #   The snapshot also draws 32-tools-4-photos-scan-pdf-armed.png, 33-tools-photo-scan-pdf-armed.png, toast-scan-pdf-undo.png.
+$(Scripts/swift.sh build --show-bin-path)/konvert-cli tool fit-whatsapp clip.mov   # T17y; also fit-mail, and
+#   fit-custom <file> --target 5MB|200KB|1.5GB (decimal units, a bare number = MB). Prints "<path>  (14.8 MB ✓ fits)".
+KONVERT_UI_SNAPSHOT=<dir> KONVERT_UI_SNAPSHOT_ONLY=fit $(Scripts/swift.sh build --show-bin-path)/Konvert   # T17y: fit-video-*.png, toast-fit-*.png, fit-wheel.txt
 $(Scripts/swift.sh build --show-bin-path)/konvert-cli rename *.jpg --template '{date} Lisbon {n:2}' --sort date --dry-run
 #   T17s: the preview table (old → new, date + source, ✗ taken/invalid); without --dry-run it renames (exit 1 while
 #   anything is red; --number-conflicts adds " 2"). --find/--replace [--regex] [--case-sensitive], --case lower|upper|
@@ -308,6 +314,20 @@ them). See
   = Σ seconds − fades; frames are the first 10 % of the progress). App: `SlideshowWindow.swift` (`SlideshowSession`,
   `SlideshowWindowController`, `SlideshowView`), `AppModel.openSlideshow`/`makeSlideshow` (a job like any tool: toast
   progress, cancel, history, Undo; Retry reopens the window). See docs/PLAN.md "Slideshow (T17x)".
+- T17y Fit for…, `FileTools/FitTool.swift`: `FitTool` (presets `whatsapp` 16 000 000 / `mail` 20 000 000 / `custom`
+  bytes, decimal like Finder; ids `fit-whatsapp|fit-mail|fit-custom`; suffix ` (WhatsApp)`, ` (Mail)`, ` (5 MB)`; the
+  presets' `applies(to: url)` hides them while the file already fits (a stat), promised files get them by type; `custom`
+  is `isInteractive` + `opensForSelection`: `AppModel.askFitSize` (NSAlert + text field) builds `FitTool(.custom, bytes:)`;
+  `runIsolated` passes `--target <bytes>` to the PDF child; `parseSize`; `.noted(file, "14.8 MB ✓ fits")`, already fits =
+  `nothingToGain`, never fits = the smallest attempt with "✗ still over …"). `FitImage` (JPEG via ImageIO thumbnails,
+  upright, alpha on white; sides 2560/1920/1280/960/640, binary search of quality 0.5…0.92 per side, 0.1 on the last),
+  `FitPDF` (PDFKit "Smaller" re-save, then `QuartzFilter` plists at 150/110/72/50 dpi, JPEG 0.6…0.25, through
+  `PDFDocument.write` option "QuartzFilter": text, links, outline kept), `FitVideo` (`plans`: rate = (limit × 8 × 0.96)/s −
+  96 kbit/s audio, source size while ≥ 0.05 bpp, else the first of 720/480/360/240 that is (≤ 30 fps), smaller sizes as
+  fallbacks; up to 3 `h264_videotoolbox` passes per size (6 in all, each reports 0…100 %) with `-maxrate`/`-bufsize`, `nextBitRate` corrects by the miss
+  with size ∝ rate^k (k = 0.7, then measured), floor 50 kbit/s; AAC 96 kbit/s `aac_at`; HDR tone-mapped; MP4 faststart).
+  The app's toast drops the trailing size for fit tools (the note is the size) and is `.info` for "✗". See docs/PLAN.md
+  "Fit for… (T17y)".
 - T17w release kit. Core `Release/`: `ReleaseVersion` (`parseDescribe` reads `git describe --tags --long --dirty` from
   the right, `marketingVersion(fromTag:)` = 1–3 integers, `resolve(describe:commitCount:fallbackFile:)` tag → else the
   `VERSION` file → else 0.0.0, build = commit count; `shellAssignments` for `eval` in `package_app.sh` via `konvert-cli
@@ -335,7 +355,9 @@ them). See
   T17s's `RenameTests` is its own `.serialized` suite: it renames files on disk but never encodes media.
   T17v's `ScanPDFTests` hang off the serialized `OCRTests` (`extension OCRTests`): Vision recognition is the heavy part.
   T17x's `SlideshowRenderTests` hang off the serialized `MediaToolTests` (`extension MediaToolTests`); the pure rules
-  (`SlideshowRuleTests`) run in parallel.
+  (`SlideshowRuleTests`) run in parallel. T17y's `FitTests.swift`: `FitRuleTests` in parallel (no encoding), `FitImageTests`
+  off `ImageToolTests`, `FitPDFTests` off `ToolRegistryTests`, `FitVideoTests` off `MediaToolTests` (2 s 640×480 clips,
+  small limits like 250 KB; never a 16 MB fixture).
 - Rename (T17s) never overwrites and never deletes: `FileManager.moveItem` within the file's folder only, through
   `RenameBatch`; Undo renames back, it doesn't use the Trash.
 - No test races a wall clock (T17r): a loaded Mac misses any budget now and then, and the red runs hid real failures.
