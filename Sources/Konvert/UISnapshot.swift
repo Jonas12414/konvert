@@ -208,6 +208,11 @@ enum UISnapshot {
             writeSlideshow(to: folder)
             return
         }
+        // T17y: KONVERT_UI_SNAPSHOT_ONLY=fit draws just Fit for…: a big clip's tools wheel and the toasts (no media).
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "fit" {
+            writeFit(to: folder)
+            return
+        }
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         // One file: the labels the app's wheel shows for one ("Scan → searchable PDF", T17v).
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map { $0.label(for: 1) }
@@ -795,6 +800,39 @@ enum UISnapshot {
 
     /// The Slideshow… window (T17x) for three photos and a clip: the defaults, and a square crossfaded Ken Burns GIF.
     /// The names only (nothing is read), so the order is by name.
+    /// T17y: the ⇧⌥ wheel of one clip too big for WhatsApp and Mail (every video tool for one file, Fit's three slices
+    /// after Speed), armed on WhatsApp and on Fit to size…, its rings as text, and the toasts a fit ends with.
+    private static func writeFit(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let clip = ToolRegistry.shared.tools.filter { $0.applies(to: .video) && $0.minimumSelection <= 1 }.map { $0.label(for: 1) }
+        for (name, armed) in [("fit-video-whatsapp-armed", FitTool(.whatsapp).name), ("fit-video-size-armed", FitTool(.custom).name)] {
+            let view = wheelView(clip, caption: "Tools · 1 file", unavailable: [:])
+            view.simulateHover(clip.firstIndex(of: armed), then: nil)
+            write(view, to: folder, as: name)
+        }
+        let layout = WheelLayout(sliceCount: clip.count)
+        let rings = layout.rings.enumerated().map { index, ring in
+            "\(layout.rings.count == 1 ? "ring" : index == 0 ? "inner" : "outer") (\(ring.slices.count)): "
+                + ring.slices.map { clip[$0] }.joined(separator: ", ")
+        }
+        try? (["Video tools, one 30 MB clip: \(clip.count) slices, \(layout.rings.count) ring(s)"] + rings).joined(separator: "\n")
+            .write(to: folder.appendingPathComponent("fit-wheel.txt"), atomically: true, encoding: .utf8)
+        let toasts: [(name: String, text: String, style: ToastStyle, hint: ToastHint?, undo: Bool)] = [
+            ("toast-fit-working", "WhatsApp 16 MB… 40 %", .working, .cancel, false),
+            ("toast-fit-whatsapp-undo", "IMG_2041 (WhatsApp).mp4 · 14.8 MB ✓ fits", .done, .reveal, true),
+            ("toast-fit-mail-undo", "Vertrag (Mail).pdf · 18.9 MB ✓ fits", .done, .reveal, true),
+            ("toast-fit-size-undo", "Beach (500 KB).jpg · 496 KB ✓ fits", .done, .reveal, true),
+            ("toast-fit-still-over-undo",
+             "Concert (WhatsApp).mp4 · 17.2 MB ✗ still over WhatsApp's 16 MB at the lowest quality", .info, .reveal, true),
+            ("toast-fit-already-fits", "IMG_2041.jpg already fits WhatsApp's 16 MB (2.4 MB)", .info, nil, false),
+            ("toast-fit-not-a-size", "“ten” isn't a size. Try 10 MB or 500 KB", .failed, nil, false),
+        ]
+        for toast in toasts {
+            writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),
+                       to: folder, as: toast.name)
+        }
+    }
+
     private static func writeSlideshow(to folder: URL) {
         let trip = URL(fileURLWithPath: "/tmp/Lisbon trip", isDirectory: true)
         let urls = ["IMG_2043.JPG", "IMG_2041.HEIC", "IMG_2042.HEIC", "IMG_2044.MOV"].map { trip.appendingPathComponent($0) }

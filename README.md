@@ -220,6 +220,15 @@ table; without `--dry-run` it renames (and refuses while anything is red; `--num
 
 ## Smaller files for sending
 
+- **Fit for… WhatsApp / Mail / any size** (⇧⌥ on a photo, PDF or MOV/MP4/M4V): **WhatsApp 16 MB** and **Mail 20 MB**
+  show up when a file is too big for them; **Fit to size…** is always there and asks for a size (`10 MB`, `500 KB`,
+  `1.5 GB`; it remembers the last one). You get a copy next to the original that is at most that big,
+  `IMG_2041 (WhatsApp).mp4`, and the toast says `14.8 MB ✓ fits`. Videos become H.264 MP4 (720p or smaller only when the
+  clip is too long for the size, sound at 96 kbit/s), photos become JPEG (long side at most 2560 px, the best quality
+  that fits), PDFs stay PDFs with their text (images get smaller). When even the lowest setting is too big, Konvert keeps
+  the smallest result and says so: `17.2 MB ✗ still over WhatsApp's 16 MB at the lowest quality`. Undo works as usual.
+  From the Terminal: `konvert-cli tool fit-whatsapp clip.mov`, `tool fit-mail scan.pdf`, `tool fit-custom photo.heic --target 2MB`.
+
 - **Screenshots (PNG):** ⇧⌥ → **Compress** gives them a 256-colour palette, like pngquant/TinyPNG: typically 60–65 %
   smaller, with the colour profile and Retina DPI kept and no visible change (Konvert refuses the palette when the
   image would look different, SSIM below 0.95, and then keeps it lossless). **Smaller PNG** does the same for TIFF and

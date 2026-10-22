@@ -67,6 +67,13 @@ enum Prefs {
     static var toolQuality: Double { photoQuality }
 
     /// T17x: the Slideshow… window opens with the settings of the last show made.
+    /// Fit to size… (T17y): the last size typed into its prompt ("10 MB" the first time).
+    static let fitCustomSizeKey = "fitCustomSize"
+    static var fitCustomSize: String {
+        get { UserDefaults.standard.string(forKey: fitCustomSizeKey) ?? FitTool.formatted(FitTool.defaultCustomBytes) }
+        set { UserDefaults.standard.set(newValue, forKey: fitCustomSizeKey) }
+    }
+
     static let slideshowSpecKey = "slideshowSpec"
     static var slideshowSpec: SlideshowSpec {
         get {

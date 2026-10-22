@@ -362,8 +362,11 @@ extension MediaToolTests {
             let b = try await Self.numberedClip("b.mov", seconds: 1, in: dir)
             let one = registry.tools(for: [a]).map(\.id)
             #expect(one == ["compress", "resize-1080p", "resize-720p", "rotate-right", "strip-metadata",
-                            "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x", "rename"])
-            #expect(one.count <= 10) // one ring
+                            "trim-media", "speed-0.5x", "speed-1.5x", "speed-2x", "fit-custom", "rename"])
+            // Two rings since Fit to size… (T17y), with Trim… still on the inner one.
+            let layout = WheelLayout(sliceCount: one.count)
+            let trim = try #require(one.firstIndex(of: "trim-media"))
+            #expect(layout.rings.count == 2 && layout.rings[0].slices.contains(trim))
             let two = registry.tools(for: [a, b]).map(\.id)
             #expect(!two.contains("trim-media") && two.contains("speed-2x"))
             #expect(registry.tools(for: [try await Self.tone("t.mp3", codec: ["-c:a", "libmp3lame"])]).map(\.id)

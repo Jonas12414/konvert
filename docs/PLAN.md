@@ -729,6 +729,33 @@ The paperwork case: four phone photos of a letter → one clean, searchable PDF,
 - **Open:** music; the clips' own sound (v1 is silent: `-an`); a blurred-photo background instead of black bars; QuickTime
   creation dates for clips in capture-date order; a cap on very large selections (each photo is one ffmpeg input).
 
+## Fit for… (T17y)
+- **What:** ⇧⌥ on a photo, PDF or video → "WhatsApp 16 MB", "Mail 20 MB" or "Fit to size…" → a copy next to the
+  original that is at most that big, `<name> (WhatsApp).<ext>`, toast "14.8 MB ✓ fits". Sprint#335.
+- **Decisions:**
+  - Limits are decimal (16 000 000 / 20 000 000 bytes), like Finder's sizes and a little under WhatsApp's 16 MiB.
+  - WhatsApp and Mail only show while the file is bigger than them (a stat in `applies(to: url)`): a 3 MB photo's wheel
+    doesn't grow by two slices it can't use. Promised files (Photos, Mail) get them by type; a file that turns out to fit
+    is "already fits … (2.4 MB)", like any nothing-to-gain. Fit to size… always shows, so every photo/PDF/video wheel
+    grew by one slice: a video's tools wheel is two rings now (Trim… stays on the inner one: Fit comes after Speed).
+  - Output kinds: video → H.264 MP4 whatever the source (HEVC/MOV don't play everywhere WhatsApp or mail go), photos →
+    JPEG (HEIC/PNG too; GIF isn't offered, a JPEG would lose the animation), PDFs → PDF.
+  - Video: VideoToolbox has no two-pass mode, so "two-pass" is: pass 1 at the computed rate, pass 2 (and 3) corrected by
+    the measured miss. Synthetic noise showed VT's size grows with rate^≈0.5 and overshoots 2× at low rates, hence the
+    exponent model (`nextBitRate`) instead of a plain ratio, `-maxrate 1.5×` + `-bufsize 2×`, and smaller sizes as
+    fallbacks (720p, 480p, 360p, 240p) after three misses, six passes at most (a long clip that can't fit would
+    otherwise keep the Mac busy for many minutes). Scaling starts below 0.05 bits per pixel; 60 fps becomes 30
+    then. Sound is always re-encoded at 96 kbit/s (cheap, predictable).
+  - Photos: the issue's long side ≤ 2560 px with a quality search, plus smaller sides (1920 … 640) when quality 0.5 isn't
+    enough, rather than going to a blocky 0.1 at 2560 px. The "lowest quality" is 640 px at 0.1.
+  - PDFs: "Smaller PDF" first; then a Quartz filter (Preview's "Reduce File Size" mechanism) at 150/110/72/50 dpi, so text
+    stays text. PDFKit's `write(to:withOptions:)` takes it under the "QuartzFilter" key (undocumented but what Preview
+    does; `QuartzFilter.apply(to: CGContext)` is the documented fallback if Apple ever drops it).
+  - Impossible: the smallest attempt is kept and the toast says "✗ still over …"; if even that isn't smaller than the
+    original, nothing is written ("can't get under …").
+- **Open:** Slack (1 GB, rarely a problem) and Discord (10 MB) presets; GIF → MP4 for WhatsApp; audio files; keeping HEVC
+  for Apple-only recipients; a folder rule with a typed size (presets work in rules already).
+
 ## Release kit (T17w)
 - **Why:** signing and notarization wait for Jonas's Apple Developer enrolment (release plan, sprint `outputs/t17/release-plan.md`).
   Everything up to that step is built, so a release is: bump → changelog → tag → package (with `APP_IDENTITY`) → DMG →
