@@ -45,7 +45,7 @@ public struct ToolRequest: Sendable {
 
 /// One operation on a file: compress, resize, strip metadata, rotate, trim borders (the file keeps its kind), smaller
 /// PNG, read a QR code, recognize text (OCR: text, a searchable PDF), trim a clip (Trim…, with a window), change its speed,
-/// and the PDF page chores (split, rotate 180°, remove blank pages, reverse, extract images).
+/// the PDF page chores (split, rotate 180°, remove blank pages, reverse, extract images) and Fit for… (T17y).
 /// The ⇧⌥ wheel shows tools the way the ⇧ wheel shows formats (`Converter`).
 /// Not to be confused with `Tools`, the runner for helper executables (ffmpeg, cwebp, ...).
 public protocol Tool: Sendable {
@@ -113,6 +113,9 @@ public final class ToolRegistry: Sendable {
         StripMetadataTool(),
         TrimTool(),
         MediaTrimTool(), SpeedTool(0.5), SpeedTool(1.5), SpeedTool(2),
+        // T17y: Fit for… WhatsApp / Mail (only for files that don't fit yet) / a typed size. After Trim…, so a video's
+        // inner ring keeps it.
+        FitTool(.whatsapp), FitTool(.mail), FitTool(.custom),
         ReadQRTool(),
         CopyTextTool(), OCRTextTool(), SearchablePDFTool(),
         // T17v: the whole selection → one searchable PDF.
@@ -153,7 +156,9 @@ public final class ToolRegistry: Sendable {
         for url in urls where ToolInput.of(url) == .video {
             guard let streams = await probes.streams(for: url), !streams.hasVideo else { continue }
             // Rename… takes any file, picture or not.
-            for tool in tools where tool.applies(to: .video) && !tool.takesAnyFile && urls.count >= tool.minimumSelection {
+            // Only what the wheel offers (Fit for WhatsApp isn't, for a file that already fits).
+            for tool in tools where tool.applies(to: .video) && !tool.takesAnyFile && urls.count >= tool.minimumSelection
+                && tool.applies(to: url) {
                 result[tool.id] = "no video track"
             }
         }
@@ -237,6 +242,8 @@ public final class ToolRegistry: Sendable {
         }
         var args = ["tool", tool.id] + inputs.map(\.path) + ["--quality", String(options.quality), "--json"]
         if !options.scanCleanup { args.append("--no-cleanup") }
+        // Fit to size… (T17y): the size typed in travels with the tool id.
+        if let fit = tool as? FitTool, fit.preset == .custom { args += ["--target", String(fit.bytes)] }
         if let directory { args += ["--out", directory.path] }
         let label = inputs.count == 1 ? inputs[0].lastPathComponent : "\(inputs.count) files"
         let result = try await ConversionEngine.shared.runChildProcess(args, tool: helper, timeout: timeout, label: label,

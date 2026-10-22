@@ -14,6 +14,9 @@ import PDFKit
 ///   konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
 ///                                               prints the result path, or the text (read-qr, ocr-copy); with
 ///                                               --json, OCR prints {"progress":0.3} lines before the result
+///   konvert-cli tool fit-whatsapp|fit-mail <file>...    Fit for… (T17y): a copy under 16 MB / 20 MB, "<name> (WhatsApp).mp4"
+///   konvert-cli tool fit-custom <file>... --target 5MB  (video → MP4, photos → JPEG, PDFs → PDF); prints the path and
+///                                               "(14.8 MB ✓ fits)", or the smallest result with "✗ still over …"
 ///   konvert-cli tool scan-pdf <file>... [--no-cleanup]
 ///                                               Scans → searchable PDF (T17v): all files → one "<first> (scan).pdf"
 ///                                               (ordered by name, or by EXIF time for camera names), with its note
@@ -114,8 +117,16 @@ struct KonvertCLI {
         var rest = args
         guard !rest.isEmpty else { throw CLIError("tool <id> <file>... is required") }
         let id = rest.removeFirst()
-        guard let tool = registry.tool(id: id) else {
+        guard var tool = registry.tool(id: id) else {
             throw CLIError("unknown tool \(id) (one of: \(registry.tools.map(\.id).joined(separator: ", ")))")
+        }
+        // Fit to size… (T17y): the size the app's prompt asks for. 5MB, 200KB, 1.5GB, or a bare number of MB.
+        if let text = take("--target", from: &rest) {
+            guard tool.id == FitTool.customID else { throw CLIError("--target <size> goes with \(FitTool.customID)") }
+            guard let bytes = FitTool.parseSize(text) else { throw CLIError("\(text) isn't a size (e.g. 5MB, 200KB, 1.5GB)") }
+            tool = FitTool(.custom, bytes: bytes)
+        } else if tool.id == FitTool.customID {
+            throw CLIError("\(FitTool.customID) needs --target <size>, e.g. --target 5MB")
         }
         let out = take("--out", from: &rest).map { URL(fileURLWithPath: $0, isDirectory: true) }
         let quality = take("--quality", from: &rest).flatMap(Double.init) ?? 0.85
@@ -698,6 +709,7 @@ struct KonvertCLI {
                konvert-cli combine <file>... [--out <dir>] [--quality 0.85] [--json]
                konvert-cli tools <file>...
                konvert-cli tool <id> <file>... [--out <dir>] [--quality 0.85] [--json]
+               konvert-cli tool fit-whatsapp|fit-mail <file>...   |   tool fit-custom <file>... --target 5MB
                konvert-cli matrix <file> [--out <dir>] [--timeout 60] [--json] [--no-tools]
                konvert-cli promised <file>... [--to <format> | --tool <id>] [--out <dir>]
                konvert-cli watch <folder> (--to <format> | --tool <id> | --rename '<template>') [--ext heic,heif] [--name 'Screenshot*']

@@ -178,8 +178,8 @@ private final class ThrowawayDefaults {
         #expect(WheelKind.of(path: "/x/Some folder") == .archive)
     }
 
-    /// The photo tools wheel: two rings since Rename…; three tools hidden (two since Slideshow…, T17x, which only a
-    /// multi-selection gets) → one ring again. The registry (and so the
+    /// The photo tools wheel: two rings since Rename…; six tools hidden (two since Slideshow…, T17x, which only a
+    /// multi-selection gets; the three Fit for… slices since T17y) → one ring again. The registry (and so the
     /// CLI and folder rules) still has every tool.
     @Test func hidingTwoPhotoToolsGivesOneRing() {
         let registry = ToolRegistry.shared
@@ -188,7 +188,8 @@ private final class ThrowawayDefaults {
         #expect(photo.contains { $0.id == RenameTool.toolID })
         #expect(WheelLayout(sliceCount: photo.count).rings.count == 2)
         var config = WheelConfig()
-        let hidden = ["read-qr", "ocr-txt", SlideshowTool.toolID]
+        // T17y's Fit for WhatsApp / Mail / size… took the photo wheel to 16.
+        let hidden = ["read-qr", "ocr-txt", SlideshowTool.toolID, "fit-whatsapp", "fit-mail", FitTool.customID]
         for id in hidden {
             #expect(photo.contains { $0.id == id })
             config[.tools, .image].setHidden(true, id)
