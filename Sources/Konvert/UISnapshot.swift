@@ -108,6 +108,35 @@ enum UISnapshot {
         try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
+    /// The toast window as `ToastController.render` sizes it: a short working toast, then a wide done one with Undo.
+    /// The content must fill the window exactly each time, or the right end (Undo) is cut off.
+    private static func writeToastResizeCheck(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let clickView = ToastClickView()
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = clickView
+        var lines: [String] = []
+        let steps: [ToastView] = [
+            ToastView(text: "Converting to PDF… 34 %", style: .working, hint: .cancel),
+            ToastView(text: "Abschlussbericht_KAS_Jonas_Jancke.pdf · 68 KB", style: .done, hint: .reveal,
+                      detail: "in Documents › KAS", showsUndo: true),
+            ToastView(text: "Done", style: .info, hint: nil),
+        ]
+        for (number, view) in steps.enumerated() {
+            let host = NSHostingView(rootView: view)
+            let size = host.fittingSize
+            ToastController.place(host, size: size, in: clickView, window: window, at: NSPoint(x: 0, y: 0))
+            host.layoutSubtreeIfNeeded()
+            let fits = host.frame == clickView.bounds
+            lines.append("step \(number + 1): window \(Int(window.frame.width))×\(Int(window.frame.height)), content \(Int(host.frame.minX)),\(Int(host.frame.minY)) \(Int(host.frame.width))×\(Int(host.frame.height)) → \(fits ? "fits" : "CUT OFF")")
+            if let rep = clickView.bitmapImageRepForCachingDisplay(in: clickView.bounds) {
+                clickView.cacheDisplay(in: clickView.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("toast-resize-\(number + 1).png"))
+            }
+        }
+        try? (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("toast-resize.txt"), atomically: true, encoding: .utf8)
+    }
+
     // MARK: Recent submenu (T17n)
 
     /// Runs as the history would hold them after a morning of use; the files don't exist.
@@ -218,6 +247,12 @@ enum UISnapshot {
         // catalog against what the essentials show (seconds, no media).
         // KONVERT_UI_SNAPSHOT_ONLY=glass: the wheel's frosted glass over a colourful backdrop, the blur approximated
         // (glass-*.png). Seconds, nothing on screen.
+        // KONVERT_UI_SNAPSHOT_ONLY=toast: the done toasts (where the file went, Show in Finder, Undo) and whether a
+        // toast that grows (working → done) still fits its window (toast-resize.txt).
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "toast" {
+            writeToastResizeCheck(to: folder)
+            return
+        }
         if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "glass" {
             writeGlass(to: folder)
             return

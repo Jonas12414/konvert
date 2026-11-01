@@ -289,3 +289,25 @@ func clock(_ degrees: CGFloat, radius: CGFloat) -> CGPoint {
         #expect(FileSize.formatted(2_400_000) == ByteCountFormatter.string(fromByteCount: 2_400_000, countStyle: .file))
     }
 }
+
+/// The done toast's "in Documents › KAS" line.
+@Suite struct OutputLocationTests {
+    @Test func namesTheFolderTheFilesWentTo() throws {
+        let home = try Fixture.directory()
+        let kas = home.appendingPathComponent("Documents/KAS", isDirectory: true)
+        try FileManager.default.createDirectory(at: kas, withIntermediateDirectories: true)
+        let downloads = home.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+
+        #expect(OutputLocation.describe([kas.appendingPathComponent("Bericht.pdf")], home: home) == "in Documents › KAS")
+        #expect(OutputLocation.describe([downloads.appendingPathComponent("IMG_1.jpg"),
+                                         downloads.appendingPathComponent("IMG_2.jpg")], home: home) == "in Downloads")
+        // A folder output (Split pages) counts by the folder it's in.
+        #expect(OutputLocation.describe([kas.appendingPathComponent("Bericht pages", isDirectory: true)], home: home)
+                == "in Documents › KAS")
+        #expect(OutputLocation.describe([kas.appendingPathComponent("a.pdf"), downloads.appendingPathComponent("b.pdf")],
+                                        home: home) == "in 2 folders")
+        #expect(OutputLocation.describe([home.appendingPathComponent("x.pdf")], home: home) == "in your home folder")
+        #expect(OutputLocation.describe([], home: home) == nil)
+    }
+}

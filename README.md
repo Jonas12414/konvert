@@ -82,6 +82,9 @@ PDF) hides what either hides and keeps the default order. The command line and f
 
 ### Undo and Recent
 
+- **Where it went:** the toast after a conversion names the new file and, on a second line, the folder it's in ("in
+  Downloads", "in Documents › KAS": next to the original, unless it came from Photos, Mail or Safari, which go to
+  Downloads). **Show in Finder** (or a click anywhere on the toast but Undo) selects it in Finder.
 - **Undo:** the toast after a conversion has an **Undo** button; **⌘Z** does the same while the toast is up. Undo moves
   what that run made to the **Trash** (never deletes it; put it back from the Trash if you change your mind). A drop of
   40 photos is undone as a whole. A file you changed, renamed or moved since is left alone, and the toast names it.
