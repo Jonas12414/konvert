@@ -518,8 +518,8 @@ final class AppModel {
             if Prefs.playSound { NSSound(named: "Pop")?.play() }
             return
         }
+        // Where they went is the second line ("in Downloads" for promised files too).
         var done = outputs.count == 1 ? outputs[0].lastPathComponent : "\(outputs.count) files → \(label)"
-        if let place { done += outputs.count == 1 ? " → \(place)" : " in \(place)" }
         // Remove blank pages: "Scan (no blanks).pdf · removed 2 of 10 pages · 1.2 MB" (one file; not for batches).
         if result.notes.count == 1 { done += " · " + result.notes[0] }
         // Fit for… (T17y): the note already is the size, "14.8 MB ✓ fits".
@@ -528,7 +528,8 @@ final class AppModel {
         if !result.skipped.isEmpty { done += " (\(result.skipped.count) skipped: nothing to gain)" }
         // "✗ still over …": the smallest result is kept, but it's not what was asked for.
         let missed = fit && result.notes.contains { $0.contains("✗") }
-        toast.show(done, style: missed ? .info : .done, onClick: reveal, onUndo: undo)
+        toast.show(done, style: missed ? .info : .done, onClick: reveal, onUndo: undo,
+                   detail: OutputLocation.describe(outputs))
         if Prefs.playSound { NSSound(named: "Pop")?.play() }
         if Prefs.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
     }
@@ -649,7 +650,7 @@ final class AppModel {
         } : nil
         // No ⌘Z: the toast came unasked, ⌘Z belongs to whatever Jonas is typing in.
         toast.show(text, style: run.result.errors.isEmpty ? .done : .failed, onClick: reveal, onUndo: undo,
-                   undoShortcut: false)
+                   undoShortcut: false, detail: OutputLocation.describe(outputs))
     }
 
     func perform(_ action: RecentMenu.Action, on run: HistoryRun) {

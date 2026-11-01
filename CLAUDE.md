@@ -135,7 +135,8 @@ ships without module files here.
   `Converters/PDFConverter` (pages → images, text,
   smaller), `Converters/OfficeConverter` (PPTX/PPT/ODP → PDF, PNG per slide; XLSX/XLS/ODS → PDF, CSV via headless LibreOffice, offered only when `/Applications/LibreOffice.app` exists; private profile, 120 s timeout; `KONVERT_SOFFICE=/missing` pretends it isn't installed), `Converters/MediaConverter` (ffmpeg + ffprobe `Probe`; rewrap before re-encode), `PagedText` (TextKit 1 → paginated PDF, see the
   pagination-hang notes in docs/PLAN.md), `Markdown` (presentation intents → styled text, NSTextTable tables),
-  `MediaProbeCache` (has audio/video via ffprobe, cached per file version; greys out slices), `FileSize`.
+  `MediaProbeCache` (has audio/video via ffprobe, cached per file version; greys out slices), `FileSize`,
+  `OutputLocation` (the done toast's "in Documents › KAS" / "in Downloads" / "in 3 folders", Finder's display names).
   T17k, nothing installed: `Converters/ArchiveConverter` (extract ZIP/7z/TAR(.gz/.bz2/.xz)/RAR via `/usr/bin/tar`; pack
   files/folders into ZIP via `/usr/bin/ditto`, 7z/TAR.GZ/TAR.XZ via tar; archive ↔ archive = guarded extract + pack;
   `ConversionEngine.packFormats/pack/packsTogether`: any selection that isn't only archives → one archive),
@@ -209,6 +210,11 @@ ships without module files here.
   tiles → `glass-photo.png`, `glass-pdf-tools.png`. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
   and writes `wheel-shipped.txt` (every kind's catalog, hidden ones in brackets, and its sample wheel), the blur's
   mask (`glass-mask-photo.png`, must line up with `state-photo-waiting.png`) and `wheel-tick.wav`.
+  Done toasts: the file and size, a second line from `OutputLocation`, a "Show in Finder" pill (the whole toast
+  reveals; Undo's frame is the only exception) and Undo. `ToastClickView.resizeSubviews` keeps the content exactly the
+  window's size: autoresizing added the window's change in size to the new content's, so a toast that grew (working →
+  done with Undo) was cut off on the right (2026-11-01). `KONVERT_UI_SNAPSHOT_ONLY=toast` runs `ToastController.place`
+  through working → done → info and writes `toast-resize.txt` ("fits" per step) and the PNGs.
   `KonvertApp`: `init` registers `NSStatusItem Preferred Position Item-0` = 420 pt from the right (a new status item
   goes leftmost = behind the notch on a full menu bar, hidden; a ⌘-drag saves the real one). Reopen (Finder, Spotlight,
   Launchpad while running) is an `kAEReopenApplication` handler in `AppDelegate` (SwiftUI never calls
