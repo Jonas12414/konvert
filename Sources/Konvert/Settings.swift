@@ -8,6 +8,8 @@ enum Prefs {
     static let photoQualityKey = "quality"
     static let videoQualityKey = "videoQuality"
     static let playSoundKey = "playSound"
+    /// The soft tick when a wheel slice lights up.
+    static let wheelSoundKey = "wheelSound"
     static let revealKey = "revealInFinder"
     static let modifierKey = "gestureModifier"
     static let escapeCancelsKey = "escapeCancels"
@@ -29,6 +31,7 @@ enum Prefs {
     static var photoQuality: Double { UserDefaults.standard.object(forKey: photoQualityKey) as? Double ?? defaultQuality }
     static var videoQuality: Double { UserDefaults.standard.object(forKey: videoQualityKey) as? Double ?? defaultQuality }
     static var playSound: Bool { UserDefaults.standard.object(forKey: playSoundKey) as? Bool ?? true }
+    static var wheelSound: Bool { UserDefaults.standard.object(forKey: wheelSoundKey) as? Bool ?? true }
     static var revealInFinder: Bool { UserDefaults.standard.bool(forKey: revealKey) }
     static var escapeCancels: Bool { UserDefaults.standard.object(forKey: escapeCancelsKey) as? Bool ?? true }
     static var gestureEnabled: Bool { UserDefaults.standard.object(forKey: gestureEnabledKey) as? Bool ?? true }
@@ -166,6 +169,7 @@ struct GeneralSettingsView: View {
     @AppStorage(Prefs.photoQualityKey) private var photoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.videoQualityKey) private var videoQuality = Prefs.defaultQuality
     @AppStorage(Prefs.playSoundKey) private var playSound = true
+    @AppStorage(Prefs.wheelSoundKey) private var wheelSound = true
     @AppStorage(Prefs.revealKey) private var revealInFinder = false
     @AppStorage(Prefs.modifierKey) private var modifier = GestureModifier.shift.rawValue
     @AppStorage(Prefs.escapeCancelsKey) private var escapeCancels = true
@@ -204,6 +208,7 @@ struct GeneralSettingsView: View {
                 Text("⇧⌃ lets Konvert run next to Tangerine, which listens to ⇧.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("Tick when a slice lights up", isOn: $wheelSound)
                 Toggle("Esc cancels a running conversion", isOn: $escapeCancels)
                 Text("While a conversion runs, Esc goes to Konvert instead of the app in front. Clicking the toast cancels too.")
                     .font(.caption)

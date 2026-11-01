@@ -862,12 +862,20 @@ enum UISnapshot {
             view.simulateHover(0)
             write(view, to: folder, as: "shipped-\(kind.rawValue)")
         }
+        // The hover tick, as a file to listen to, and whether AppKit plays it.
+        let tone = WheelSound.tone()
+        try? tone.write(to: folder.appendingPathComponent("wheel-tick.wav"))
+        lines.append("tick: \(tone.count) bytes, NSSound \(NSSound(data: tone).map { String(format: "%.3f s", $0.duration) } ?? "can't read it")")
         try? (lines.joined(separator: "\n") + "\n")
             .write(to: folder.appendingPathComponent("wheel-shipped.txt"), atomically: true, encoding: .utf8)
         let photo = filter.formats(engine.sampleWheel(for: .image), for: [.jpeg]).items.map(\.name)
         let pending = wheelView(photo, caption: "1 file", unavailable: [:])
         pending.simulateHover(0, then: 1)
         write(pending, to: folder, as: "state-photo-waiting")
+        // The live wheel's blur is shaped by this mask; it must line up with the tiles above (upright, same size).
+        if let mask = pending.glassMask(), let tiff = mask.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("glass-mask-photo.png"))
+        }
         let video = filter.formats(engine.sampleWheel(for: .video), for: [.quickTimeMovie]).items.map(\.name)
         let silent = Dictionary(uniqueKeysWithValues: video.indices.filter { ["MP3", "M4A", "WAV"].contains(video[$0]) }
             .map { ($0, "no audio track") })

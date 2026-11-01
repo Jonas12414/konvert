@@ -6,8 +6,9 @@ Fully offline and native. Tangerine is the benchmark: 188 conversions, 25 tools,
 purchase after 20 free actions.
 
 Name **Konvert**. Personal use only, not for sale (Jonas, 2026-10-25): no launch, rename, paywall or signing.
-No citrus name, and no look-alike icon. The wheel's rounded tiles (2026-11-01) were Jonas's call ("more like
-Tangerine, more rounded corners"); colours, icon and name stay Konvert's own.
+No citrus name, and no look-alike icon. The wheel's rounded glass tiles without a plate and the hover tick
+(2026-11-01) were Jonas's call ("more like Tangerine": rounded, more transparent, no full circle, small noises on
+hover); the tick is Konvert's own tone, and the icon, colours and name stay Konvert's own.
 
 ## What Tangerine is made of (from its app bundle, v2.0.2)
 - Swift/SwiftUI menu-bar app (LSUIElement), macOS 13+, 5 MB binary, 117 MB bundle
