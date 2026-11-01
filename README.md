@@ -68,6 +68,9 @@ and its own tools wheel. **Settings → Wheel** shows one at a time, with a live
 - **Show all** ticks every format or tool for that kind at once;
 - **Reset to defaults** undoes all of it for that kind.
 
+**The wheel** is a ring of frosted glass tiles with nothing around them, and it ticks softly when a slice lights up
+(Settings → General → Gesture → "Tick when a slice lights up" turns that off).
+
 **The format wheels start small.** Out of the box each wheel shows the everyday formats only: a photo gets PNG/JPG,
 HEIC, WebP, PDF and ZIP; a PDF gets JPG, PNG, Smaller, TXT and ZIP; a video MP4/MOV, GIF, MP3 and ZIP; audio MP3, M4A
 and WAV; a document PDF, DOCX and TXT. The rest (AVIF, TIFF, GIF, BMP, JPEG 2000, ICO, ICNS for photos; SDR MP4, WebM,

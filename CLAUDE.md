@@ -194,9 +194,14 @@ ships without module files here.
   reveal in Finder), `EscapeKey` (Esc hot key only while a job runs or the click wheel is up), `Settings` (`Prefs` keys;
   "Ways in" toggles `entryGesture`/`entryServices`/`entryMenuBarDrop`, default on). See docs/PLAN.md "T17e".
   `WheelView.tile` draws each slice as a rounded tile (16 pt corners, clamped where narrow; straight sides half of a
-  6 pt gap in from the slice's edges, so neighbours, rings and the centre are 6 pt apart) on a dark plate; a ring's only
-  slice is a plain ring. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
-  and writes `wheel-shipped.txt` (every kind's catalog, hidden ones in brackets, and its sample wheel).
+  6 pt gap in from the slice's edges, so neighbours, rings and the centre are 6 pt apart); a ring's only slice is a
+  plain ring. No plate: only the tiles and the centre. In the panel a `.hudWindow` `NSVisualEffectView` sits behind the
+  view, masked to the tiles (`glassMask`, regenerated in `configure`), and `WheelView.glass` makes the fills a light
+  tint; without it (Settings preview, welcome demo, snapshots) the tiles bring a dark see-through fill. The shadow is
+  drawn outside the tiles only. `WheelSound.tick` (a 45 ms tone made in code, `Prefs.wheelSound`, Settings → General →
+  "Tick when a slice lights up") plays when a slice arms in a drag and when the click wheel's selection moves. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
+  and writes `wheel-shipped.txt` (every kind's catalog, hidden ones in brackets, and its sample wheel), the blur's
+  mask (`glass-mask-photo.png`, must line up with `state-photo-waiting.png`) and `wheel-tick.wav`.
   `KonvertApp`: `init` registers `NSStatusItem Preferred Position Item-0` = 420 pt from the right (a new status item
   goes leftmost = behind the notch on a full menu bar, hidden; a ⌘-drag saves the real one). Reopen (Finder, Spotlight,
   Launchpad while running) is an `kAEReopenApplication` handler in `AppDelegate` (SwiftUI never calls

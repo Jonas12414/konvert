@@ -27,7 +27,22 @@ final class WheelPanel: NSPanel {
 /// hole or anywhere outside the wheel closes it.
 @MainActor
 final class WheelController {
-    private lazy var view = WheelView(frame: .zero)
+    private lazy var view: WheelView = {
+        let view = WheelView(frame: .zero)
+        view.glass = true
+        view.autoresizingMask = [.width, .height]
+        return view
+    }()
+    /// The frosted glass behind the tiles, masked to their shape (`WheelView.glassMask`): no plate around them.
+    private lazy var blur: NSVisualEffectView = {
+        let blur = NSVisualEffectView(frame: .zero)
+        blur.material = .hudWindow
+        blur.blendingMode = .behindWindow
+        blur.state = .active // the panel never becomes the active app's window
+        blur.appearance = NSAppearance(named: .darkAqua)
+        blur.autoresizingMask = [.width, .height]
+        return blur
+    }()
     private lazy var panel: NSPanel = {
         let panel = WheelPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -37,7 +52,10 @@ final class WheelController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.contentView = view
+        let content = NSView(frame: .zero)
+        content.addSubview(blur)
+        content.addSubview(view)
+        panel.contentView = content
         return panel
     }()
     private var releaseTimer: Timer?
@@ -131,6 +149,7 @@ final class WheelController {
         let token = generation
         let oldSide = view.layout.diameter
         view.configure(labels: content.labels, caption: content.caption, clickMode: interaction.isClick, pinned: content.pinned)
+        blur.maskImage = view.glassMask()
         if panel.isVisible, view.layout.diameter != oldSide {
             place(centeredAt: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
         }
@@ -325,6 +344,7 @@ final class WheelView: NSView {
         let changed = arming.update(hovering: slice, enabled: slice.map { unavailable[$0] == nil } ?? true, at: now)
         if changed, arming.armed != nil {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            WheelSound.tick()
         }
         armTimer?.invalidate()
         armTimer = nil
@@ -342,75 +362,134 @@ final class WheelView: NSView {
 
     // MARK: drawing
 
-    /// Space between two tiles, between the rings, around the centre and inside the plate's rim.
+    /// Space between two tiles, between the rings and around the centre.
     private static let gap: CGFloat = 6
     /// A tile's corner radius; less where the tile is too narrow for it (the inner corners on a ring of many slices).
     private static let corner: CGFloat = 16
+
+    /// A frosted blur sits behind the tiles (`WheelController`, shaped by `glassMask`): the tiles only tint it. Without
+    /// one (Settings' preview, the welcome demo, snapshots) they bring their own dark, see-through fill.
+    var glass = false
 
     private func disc(_ center: CGPoint, _ radius: CGFloat) -> NSBezierPath {
         NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard !labels.isEmpty else { return }
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+    /// Every slice's tile by index, and the centre's disc, around `center`. No plate: only the tiles are drawn.
+    private func shapes(around center: CGPoint) -> (tiles: [NSBezierPath], centre: NSBezierPath) {
         let gap = Self.gap
-
-        // The plate the tiles sit on.
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 18
-        shadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
-        shadow.set()
-        NSColor(calibratedWhite: 0.07, alpha: 0.94).setFill()
-        disc(center, layout.outerRadius + gap / 2).fill()
-        NSGraphicsContext.restoreGraphicsState()
-
+        var tiles: [NSBezierPath] = []
         for (number, ring) in layout.rings.enumerated() where !ring.slices.isEmpty {
-            let step = ring.step
-            // Half a gap in from the hole, the plate's rim and the middle between two rings.
+            // Half a gap in from the hole, the middle between two rings, and the outer edge.
             let inner = (number == 0 ? ring.innerRadius : (layout.rings[number - 1].outerRadius + ring.innerRadius) / 2) + gap / 2
             let outer = (number == layout.rings.count - 1 ? ring.outerRadius
                 : (ring.outerRadius + layout.rings[number + 1].innerRadius) / 2) - gap / 2
+            for index in ring.slices {
+                let mid = layout.midAngle(of: index)
+                tiles.append(tile(around: center, inner: inner, outer: outer, from: mid - ring.step / 2,
+                                  to: mid + ring.step / 2, whole: ring.slices.count == 1))
+            }
+        }
+        return (tiles, disc(center, layout.holeRadius - gap / 2))
+    }
+
+    /// The tiles and the centre as one shape, opaque on clear, the size of the view: the blur's mask.
+    func glassMask() -> NSImage? {
+        let side = layout.diameter
+        guard side > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side * 2), pixelsHigh: Int(side * 2),
+                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        rep.size = NSSize(width: side, height: side)
+        let (tiles, centre) = shapes(around: CGPoint(x: side / 2, y: side / 2))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.black.setFill()
+        tiles.forEach { $0.fill() }
+        centre.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: rep.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !labels.isEmpty else { return }
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let (tiles, centre) = shapes(around: center)
+        let all = NSBezierPath()
+        tiles.forEach { all.append($0) }
+        all.append(centre)
+
+        // A soft shadow, outside the tiles only, so it never darkens the see-through glass.
+        NSGraphicsContext.saveGraphicsState()
+        let outside = NSBezierPath(rect: bounds)
+        outside.append(all)
+        outside.windingRule = .evenOdd
+        outside.addClip()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = NSSize(width: 0, height: -3)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+        shadow.set()
+        NSColor.black.setFill()
+        all.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let base = glass ? NSColor.white.withAlphaComponent(0.06) : NSColor(calibratedWhite: 0.1, alpha: 0.78)
+        let edge = NSColor.white.withAlphaComponent(glass ? 0.16 : 0.1)
+        for (number, ring) in layout.rings.enumerated() where !ring.slices.isEmpty {
+            let step = ring.step
             let first = layout.labelCenter(of: ring.slices.lowerBound)
             let labelRadius = hypot(first.x, first.y)
             // Chord of one slice at the label radius: wider labels ("Strip metadata") wrap onto two lines.
             let labelWidth = min(ring.slices.count > 1 ? 2 * labelRadius * sin(step / 2) - 10 : .infinity,
                                  ring.outerRadius - ring.innerRadius)
             let fontSize: CGFloat = layout.rings.count == 1 ? (labels.count > 9 ? 13 : 15)
-                : ring.slices.lowerBound == 0 ? 14 : (ring.slices.count > 10 ? 12 : 13)
+                : number == 0 ? 14 : (ring.slices.count > 10 ? 12 : 13)
             for index in ring.slices {
                 let mid = layout.midAngle(of: index)
                 let isUnavailable = unavailable[index] != nil
-                let fill: NSColor = index == highlighted ? .controlAccentColor
-                    : isUnavailable ? NSColor(calibratedWhite: 0.11, alpha: 1)
-                    : index == waiting ? NSColor(calibratedWhite: 0.27, alpha: 1)
-                    : NSColor(calibratedWhite: 0.18, alpha: 1)
-                fill.setFill()
-                tile(around: center, inner: inner, outer: outer, from: mid - step / 2, to: mid + step / 2,
-                     whole: ring.slices.count == 1).fill()
+                let path = tiles[index]
+                base.setFill()
+                path.fill()
+                let tint: NSColor? = index == highlighted ? NSColor.controlAccentColor.withAlphaComponent(0.88)
+                    : isUnavailable ? NSColor.black.withAlphaComponent(0.3)
+                    : index == waiting ? NSColor.white.withAlphaComponent(0.14)
+                    : nil
+                if let tint {
+                    tint.setFill()
+                    path.fill()
+                }
+                edge.setStroke()
+                path.lineWidth = 1
+                path.stroke()
 
                 let offset = layout.labelCenter(of: index)
                 drawLabel(labels[index], at: CGPoint(x: center.x + offset.x, y: center.y + offset.y),
                           size: fontSize, weight: .semibold,
-                          alpha: isUnavailable ? 0.3 : index == highlighted ? 1 : 0.9, maxWidth: labelWidth)
+                          alpha: isUnavailable ? 0.3 : index == highlighted ? 1 : 0.92, maxWidth: labelWidth)
                 if clickMode, let digit = WheelPicker.digitLabel(of: index) {
                     // The key that picks this slice, near the slice's inner edge; closer to it on two rings, where the
                     // rings are thinner and two-line labels (T17q's PDF tools: "Split pages") would run into it.
                     let radius = ring.innerRadius + (layout.rings.count > 1 ? 6 : 11)
                     drawLabel(digit, at: CGPoint(x: center.x + cos(mid) * radius, y: center.y + sin(mid) * radius),
                               size: 10, weight: .bold,
-                              alpha: isUnavailable ? 0.15 : index == highlighted ? 0.85 : 0.4)
+                              alpha: isUnavailable ? 0.15 : index == highlighted ? 0.85 : 0.45)
                 }
             }
         }
 
         // The centre (cancel) as a round tile of its own.
-        NSColor(calibratedWhite: 0.12, alpha: 1).setFill()
-        let hole = layout.holeRadius - gap / 2
-        disc(center, hole).fill()
-        drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.75, maxWidth: hole * 2 - 8)
+        base.setFill()
+        centre.fill()
+        NSColor.black.withAlphaComponent(glass ? 0.18 : 0.1).setFill()
+        centre.fill()
+        edge.setStroke()
+        centre.lineWidth = 1
+        centre.stroke()
+        let hole = layout.holeRadius - Self.gap / 2
+        drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.8, maxWidth: hole * 2 - 8)
         if clickMode { drawHint(below: center.y - layout.outerRadius) }
     }
 
@@ -494,9 +573,15 @@ final class WheelView: NSView {
     /// breaks once more (T17v: "Scans → / searchable / PDF"); labels that fit on two lines are unchanged.
     private func drawLabel(_ text: String, at point: CGPoint, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat,
                            maxWidth: CGFloat = .infinity) {
+        // A faint shadow keeps white text readable over a bright desktop seen through the glass.
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = .zero
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: size, weight: weight),
             .foregroundColor: NSColor.white.withAlphaComponent(alpha),
+            .shadow: shadow,
         ]
         func tooWide(_ line: String) -> Bool { NSAttributedString(string: line, attributes: attributes).size().width > maxWidth }
         func halves(_ line: String) -> [String]? {
@@ -560,15 +645,24 @@ final class WheelView: NSView {
         guard let key = WheelPicker.Key(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
                                         shift: event.modifierFlags.contains(.shift))
         else { return NSSound.beep() }
+        let before = picker.selected
         let outcome = picker.press(key)
         if outcome == .none, key != .next, key != .previous { NSSound.beep() } // no such slice, greyed out, nothing selected
+        if outcome == .none { tickIfMoved(from: before) }
         perform(outcome)
     }
 
     private func mouseOver(_ slice: Int?) {
+        let before = picker.selected
         hovered = slice
         picker.hover(slice)
+        tickIfMoved(from: before)
         needsDisplay = true
+    }
+
+    /// Click mode: a soft tick each time the selection moves to another slice (mouse or keys).
+    private func tickIfMoved(from before: Int?) {
+        if let now = picker.selected, now != before { WheelSound.tick() }
     }
 
     private func perform(_ outcome: WheelPicker.Outcome) {
@@ -621,5 +715,40 @@ final class WheelView: NSView {
         }
         onDrop?(index, urls)
         return true
+    }
+}
+
+/// The soft tick when a slice lights up (armed in a drag, selected in click mode). A 45 ms tone made here: the system
+/// sounds ring for half a second, too long for sweeping across slices. Off in Settings → General.
+@MainActor
+enum WheelSound {
+    private static let sound: NSSound? = {
+        let sound = NSSound(data: tone())
+        sound?.volume = 0.5
+        return sound
+    }()
+
+    static func tick() {
+        guard Prefs.wheelSound, let sound else { return }
+        sound.stop()
+        sound.play()
+    }
+
+    /// 16-bit mono WAV: 1.8 kHz with an 0.9 kHz body, 1 ms attack, 9 ms decay.
+    static func tone(rate: Int = 44_100, seconds: Double = 0.045) -> Data {
+        let count = Int(Double(rate) * seconds)
+        var samples = Data(capacity: count * 2)
+        for i in 0..<count {
+            let t = Double(i) / Double(rate)
+            let envelope = (1 - exp(-t / 0.001)) * exp(-t / 0.009)
+            let wave = 0.6 * sin(2 * .pi * 1800 * t) + 0.4 * sin(2 * .pi * 900 * t)
+            var value = Int16(max(-1, min(1, 0.55 * envelope * wave)) * Double(Int16.max)).littleEndian
+            withUnsafeBytes(of: &value) { samples.append(contentsOf: $0) }
+        }
+        func le<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        var wav = Data("RIFF".utf8) + le(UInt32(36 + samples.count)) + Data("WAVEfmt ".utf8)
+        wav += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1)) + le(UInt32(rate)) + le(UInt32(rate * 2)) + le(UInt16(2)) + le(UInt16(16))
+        wav += Data("data".utf8) + le(UInt32(samples.count)) + samples
+        return wav
     }
 }
