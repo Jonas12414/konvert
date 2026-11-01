@@ -436,8 +436,33 @@ final class WheelView: NSView {
         all.fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        let base = glass ? NSColor.white.withAlphaComponent(0.06) : NSColor(calibratedWhite: 0.1, alpha: 0.78)
-        let edge = NSColor.white.withAlphaComponent(glass ? 0.16 : 0.1)
+        // Frosted glass lit from above, one light for the whole wheel: a milky veil, lighter at the top, and a rim that
+        // catches the light at the top and fades out below.
+        let lit = NSRect(x: center.x - layout.outerRadius, y: center.y - layout.outerRadius,
+                         width: layout.outerRadius * 2, height: layout.outerRadius * 2)
+        let frost = NSGradient(starting: NSColor.white.withAlphaComponent(glass ? 0.07 : 0.05),
+                               ending: NSColor.white.withAlphaComponent(glass ? 0.22 : 0.14))
+        let rim = NSGradient(starting: NSColor.white.withAlphaComponent(0.06), ending: NSColor.white.withAlphaComponent(0.5))
+        func shade(_ path: NSBezierPath, _ gradient: NSGradient?) {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            gradient?.draw(in: lit, angle: 90)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        func paint(_ path: NSBezierPath, tint: NSColor?) {
+            if !glass {
+                // No blur behind (Settings' preview, snapshots): a dark see-through body of its own.
+                NSColor(calibratedWhite: 0.1, alpha: 0.72).setFill()
+                path.fill()
+            }
+            if let tint {
+                tint.setFill()
+                path.fill()
+            }
+            shade(path, frost)
+            shade(NSBezierPath(cgPath: path.cgPath.copy(strokingWithWidth: 1.2, lineCap: .round, lineJoin: .round,
+                                                        miterLimit: 1)), rim)
+        }
         for (number, ring) in layout.rings.enumerated() where !ring.slices.isEmpty {
             let step = ring.step
             let first = layout.labelCenter(of: ring.slices.lowerBound)
@@ -450,20 +475,11 @@ final class WheelView: NSView {
             for index in ring.slices {
                 let mid = layout.midAngle(of: index)
                 let isUnavailable = unavailable[index] != nil
-                let path = tiles[index]
-                base.setFill()
-                path.fill()
-                let tint: NSColor? = index == highlighted ? NSColor.controlAccentColor.withAlphaComponent(0.88)
-                    : isUnavailable ? NSColor.black.withAlphaComponent(0.3)
-                    : index == waiting ? NSColor.white.withAlphaComponent(0.14)
-                    : nil
-                if let tint {
-                    tint.setFill()
-                    path.fill()
-                }
-                edge.setStroke()
-                path.lineWidth = 1
-                path.stroke()
+                // The slice a drop or Return goes to is frosted glass in the accent colour; the frost stays on top.
+                paint(tiles[index], tint: index == highlighted ? NSColor.controlAccentColor.withAlphaComponent(0.8)
+                      : isUnavailable ? NSColor.black.withAlphaComponent(0.32)
+                      : index == waiting ? NSColor.white.withAlphaComponent(0.12)
+                      : nil)
 
                 let offset = layout.labelCenter(of: index)
                 drawLabel(labels[index], at: CGPoint(x: center.x + offset.x, y: center.y + offset.y),
@@ -480,14 +496,8 @@ final class WheelView: NSView {
             }
         }
 
-        // The centre (cancel) as a round tile of its own.
-        base.setFill()
-        centre.fill()
-        NSColor.black.withAlphaComponent(glass ? 0.18 : 0.1).setFill()
-        centre.fill()
-        edge.setStroke()
-        centre.lineWidth = 1
-        centre.stroke()
+        // The centre (cancel) as a round tile of its own, a little darker.
+        paint(centre, tint: NSColor.black.withAlphaComponent(0.16))
         let hole = layout.holeRadius - Self.gap / 2
         drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.8, maxWidth: hole * 2 - 8)
         if clickMode { drawHint(below: center.y - layout.outerRadius) }
@@ -718,13 +728,16 @@ final class WheelView: NSView {
     }
 }
 
-/// The soft tick when a slice lights up (armed in a drag, selected in click mode). A 45 ms tone made here: the system
-/// sounds ring for half a second, too long for sweeping across slices. Off in Settings → General.
+/// The soft tick when a slice lights up (armed in a drag, selected in click mode), modelled on the hover tick Jonas
+/// recorded (WhatsApp audio, 2026-11-01): a 2–4 ms bright click, mostly 7–10 kHz with partials at 2.4–6.7 kHz, -20 dB
+/// within 8 ms, over a soft 234 Hz "tock" about 25 dB down that fades out over ~50 ms. Made here (noise from a fixed
+/// seed, so it's the same tick every launch), not a system sound: those ring for half a second. Off in Settings →
+/// General.
 @MainActor
 enum WheelSound {
     private static let sound: NSSound? = {
         let sound = NSSound(data: tone())
-        sound?.volume = 0.5
+        sound?.volume = 0.45
         return sound
     }()
 
@@ -734,16 +747,52 @@ enum WheelSound {
         sound.play()
     }
 
-    /// 16-bit mono WAV: 1.8 kHz with an 0.9 kHz body, 1 ms attack, 9 ms decay.
-    static func tone(rate: Int = 44_100, seconds: Double = 0.045) -> Data {
+    /// 16-bit mono WAV, 75 ms.
+    static func tone(rate: Int = 48_000, seconds: Double = 0.075) -> Data {
         let count = Int(Double(rate) * seconds)
-        var samples = Data(capacity: count * 2)
+        let sr = Double(rate)
+        // White noise from a fixed seed, high-passed at 2.5 kHz, then three low-passes at 7 kHz: the click's hiss.
+        var seed: UInt32 = 0x9E37_79B9
+        var hiss = [Double](repeating: 0, count: count)
+        let hp = 1 / (1 + 2 * .pi * 2500 / sr)
+        var high = 0.0, previous = 0.0
         for i in 0..<count {
-            let t = Double(i) / Double(rate)
-            let envelope = (1 - exp(-t / 0.001)) * exp(-t / 0.009)
-            let wave = 0.6 * sin(2 * .pi * 1800 * t) + 0.4 * sin(2 * .pi * 900 * t)
-            var value = Int16(max(-1, min(1, 0.55 * envelope * wave)) * Double(Int16.max)).littleEndian
-            withUnsafeBytes(of: &value) { samples.append(contentsOf: $0) }
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let noise = Double(seed) / Double(UInt32.max) * 2 - 1
+            high = hp * (high + noise - previous)
+            previous = noise
+            hiss[i] = high
+        }
+        let lp = exp(-2 * .pi * 7000 / sr)
+        for _ in 0..<3 {
+            var state = 0.0
+            for i in 0..<count {
+                state = (1 - lp) * hiss[i] + lp * state
+                hiss[i] = state
+            }
+        }
+        let hissPeak = hiss.prefix(Int(0.003 * sr)).map(abs).max() ?? 1
+        func partials(_ list: [(Double, Double, Double)], _ t: Double) -> Double {
+            list.reduce(0) { $0 + $1.1 * sin(2 * .pi * $1.0 * t + $1.2) }
+        }
+        let ring: [(Double, Double, Double)] = [(2370, 0.45, 0.3), (3014, 0.2, 2.4), (4550, 0.3, 1.1), (5580, 0.35, 2.0),
+                                                (6680, 0.25, 0.7), (7600, 0.4, 0.2), (8300, 0.75, 1.3), (8700, 0.75, 1.7)]
+        let tail: [(Double, Double, Double)] = [(2370, 0.4, 1.2), (3014, 0.3, 0.5), (4550, 0.5, 0.4), (5431, 0.5, 1.9),
+                                                (8500, 0.5, 2.8)]
+        var wave = [Double](repeating: 0, count: count)
+        for i in 0..<count {
+            let t = Double(i) / sr
+            let click = (0.45 * hiss[i] / hissPeak + 0.4 * partials(ring, t)) * (1 - exp(-t / 0.0002)) * exp(-t / 0.0016)
+            let shimmer = 0.08 * partials(tail, t) * (1 - exp(-t / 0.002)) * exp(-t / 0.008)
+            let body = 0.03 * (1 - exp(-t / 0.0015))
+                * (sin(2 * .pi * 234 * t) * exp(-t / 0.03) + 0.3 * sin(2 * .pi * 460 * t) * exp(-t / 0.015))
+            wave[i] = click + shimmer + body
+        }
+        let peak = wave.map(abs).max() ?? 1
+        var samples = Data(capacity: count * 2)
+        for value in wave {
+            var sample = Int16(0.6 * value / peak * Double(Int16.max)).littleEndian
+            withUnsafeBytes(of: &sample) { samples.append(contentsOf: $0) }
         }
         func le<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         var wav = Data("RIFF".utf8) + le(UInt32(36 + samples.count)) + Data("WAVEfmt ".utf8)

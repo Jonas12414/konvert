@@ -196,10 +196,17 @@ ships without module files here.
   `WheelView.tile` draws each slice as a rounded tile (16 pt corners, clamped where narrow; straight sides half of a
   6 pt gap in from the slice's edges, so neighbours, rings and the centre are 6 pt apart); a ring's only slice is a
   plain ring. No plate: only the tiles and the centre. In the panel a `.hudWindow` `NSVisualEffectView` sits behind the
-  view, masked to the tiles (`glassMask`, regenerated in `configure`), and `WheelView.glass` makes the fills a light
-  tint; without it (Settings preview, welcome demo, snapshots) the tiles bring a dark see-through fill. The shadow is
-  drawn outside the tiles only. `WheelSound.tick` (a 45 ms tone made in code, `Prefs.wheelSound`, Settings → General →
-  "Tick when a slice lights up") plays when a slice arms in a drag and when the click wheel's selection moves. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
+  view, masked to the tiles (`glassMask`, regenerated in `configure`); `WheelView.glass` says so. Frosted look
+  (`paint`): an optional tint (armed = accent at 0.8, greyed = black 0.32, waiting = white 0.12, centre = black 0.16),
+  then a milky white frost gradient and a 1.2 pt rim gradient, both lit from the top of the whole wheel; without the
+  blur (Settings preview, welcome demo, snapshots) a dark see-through body goes under it. The shadow is drawn outside
+  the tiles only. `WheelSound.tick` (`Prefs.wheelSound`, Settings → General → "Tick when a slice lights up") plays
+  when a slice arms in a drag and when the click wheel's selection moves: a 75 ms tone synthesised in code (fixed-seed
+  noise + partials + a 234 Hz body), matched to the hover tick Jonas recorded (WhatsApp audio, 2026-11-01): bright
+  2–4 ms click mostly 7–10 kHz, -20 dB in 8 ms, 234 Hz body ~25 dB down. The behind-window blur can't be captured
+  here (no screen-recording permission; a capture of Konvert's own windows shows the material's flat fallback grey):
+  `KONVERT_UI_SNAPSHOT_ONLY=glass` approximates it (backdrop blurred + saturated + a grey veil, masked) under the real
+  tiles → `glass-photo.png`, `glass-pdf-tools.png`. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
   and writes `wheel-shipped.txt` (every kind's catalog, hidden ones in brackets, and its sample wheel), the blur's
   mask (`glass-mask-photo.png`, must line up with `state-photo-waiting.png`) and `wheel-tick.wav`.
   `KonvertApp`: `init` registers `NSStatusItem Preferred Position Item-0` = 420 pt from the right (a new status item
