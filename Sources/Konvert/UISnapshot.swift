@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 @preconcurrency import AVFoundation
 import KonvertCore
 
@@ -215,6 +216,12 @@ enum UISnapshot {
         }
         // KONVERT_UI_SNAPSHOT_ONLY=wheel draws just the wheels as they ship (essentials) and lists every kind's
         // catalog against what the essentials show (seconds, no media).
+        // KONVERT_UI_SNAPSHOT_ONLY=glass: the wheel's frosted glass over a colourful backdrop, the blur approximated
+        // (glass-*.png). Seconds, nothing on screen.
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "glass" {
+            writeGlass(to: folder)
+            return
+        }
         if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "wheel" {
             writeShippedWheels(to: folder)
             writeWheelSettings(to: folder)
@@ -893,6 +900,72 @@ enum UISnapshot {
         let pdfTools = wheelView(tools, caption: "Tools · 1 file", unavailable: [:])
         pdfTools.simulateHover(2)
         write(pdfTools, to: folder, as: "state-pdf-tools-two-rings")
+    }
+
+    /// A desktop stand-in: a bright gradient, blobs and text, so the blur and the tint show.
+    private final class Backdrop: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            NSGradient(colors: [.systemTeal, .systemPurple, .systemPink, .systemOrange])?.draw(in: bounds, angle: -35)
+            for (x, y, r, color) in [(0.25, 0.7, 70.0, NSColor.white), (0.7, 0.3, 90.0, .systemYellow), (0.8, 0.8, 50.0, .black)] {
+                color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: bounds.width * x - r, y: bounds.height * y - r, width: 2 * r, height: 2 * r)).fill()
+            }
+            let text = NSAttributedString(string: "Desktop text behind the wheel · Quarterly report.pdf",
+                                          attributes: [.font: NSFont.systemFont(ofSize: 22, weight: .bold),
+                                                       .foregroundColor: NSColor.black])
+            for row in 0..<6 { text.draw(at: NSPoint(x: 20, y: 40 + CGFloat(row) * 80)) }
+        }
+    }
+
+    /// The window server's blur can't be captured without screen-recording permission (a capture of Konvert's own
+    /// windows shows the material's flat fallback grey), so this approximates it: the backdrop blurred and more saturated, a material tint, masked
+    /// by `glassMask`, then the real `WheelView` (glass) on top. glass-*.png; for judging the tiles' tints, not the
+    /// material itself.
+    private static func writeSimulatedGlass(_ labels: [String], hovering: Int, material tint: NSColor, to folder: URL,
+                                            as name: String) {
+        let side: CGFloat = 520
+        let backdrop = Backdrop(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        backdrop.appearance = NSAppearance(named: .darkAqua)
+        let wheel = WheelView(frame: .zero)
+        wheel.appearance = NSAppearance(named: .darkAqua)
+        wheel.glass = true
+        wheel.configure(labels: labels, caption: "1 file", clickMode: true)
+        wheel.simulateClickMode(hovering: hovering)
+        let diameter = wheel.layout.diameter
+        wheel.frame = NSRect(x: 0, y: 0, width: diameter, height: diameter)
+        guard let back = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds),
+              let front = wheel.bitmapImageRepForCachingDisplay(in: wheel.bounds),
+              let maskImage = wheel.glassMask()?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return }
+        backdrop.cacheDisplay(in: backdrop.bounds, to: back)
+        wheel.cacheDisplay(in: wheel.bounds, to: front)
+        guard let backImage = CIImage(bitmapImageRep: back), let frontImage = CIImage(bitmapImageRep: front) else { return }
+        let scale = backImage.extent.width / side
+        let offset = CGAffineTransform(translationX: (side - diameter) / 2 * scale, y: (side - diameter) / 2 * scale)
+        let mask = CIImage(cgImage: maskImage)
+            .transformed(by: CGAffineTransform(scaleX: diameter * scale / CGFloat(maskImage.width),
+                                               y: diameter * scale / CGFloat(maskImage.height)).concatenating(offset))
+        let frosted = backImage.clampedToExtent().applyingGaussianBlur(sigma: 22 * Double(scale))
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.6])
+            .cropped(to: backImage.extent)
+        let tinted = CIImage(color: CIColor(color: tint) ?? .black).cropped(to: backImage.extent).composited(over: frosted)
+        let glass = tinted.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: backImage,
+                                                                                 kCIInputMaskImageKey: mask])
+        let result = frontImage.transformed(by: offset).composited(over: glass)
+        guard let cg = CIContext().createCGImage(result, from: backImage.extent) else { return }
+        try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?
+            .write(to: folder.appendingPathComponent("glass-\(name).png"))
+    }
+
+    private static func writeGlass(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let photo = WheelFilter(config: .essentials).formats(ConversionEngine.shared.sampleWheel(for: .image), for: [.jpeg])
+            .items.map(\.name)
+        let tools = ToolRegistry.shared.tools(forTypes: [.pdf]).map { $0.label(for: 1) }
+        // A rough stand-in for the HUD material: a grey veil over the blurred, more saturated desktop.
+        let veil = NSColor(calibratedWhite: 0.16, alpha: 0.55)
+        writeSimulatedGlass(photo, hovering: 1, material: veil, to: folder, as: "photo")
+        writeSimulatedGlass(tools, hovering: 8, material: veil, to: folder, as: "pdf-tools")
     }
 
     private static func writeSlideshow(to folder: URL) {
