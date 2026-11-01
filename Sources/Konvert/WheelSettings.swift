@@ -107,7 +107,19 @@ final class WheelSettingsModel {
         return "Preview: \(kind.sampleTitle) · \(slices), \(rings)"
     }
 
-    var isDefault: Bool { prefs.isDefault }
+    /// This wheel as it ships (`WheelConfig.essentials`: formats used most, the rest unticked): what "Reset to
+    /// defaults" goes back to.
+    private var shipped: WheelSlicePrefs { WheelConfig.essentials[wheel, kind] }
+
+    var isDefault: Bool { prefs == shipped }
+
+    /// "7 of 16 ticked".
+    var shownSummary: String {
+        let rows = rows
+        return "\(rows.filter { !$0.isHidden }.count) of \(rows.count) ticked"
+    }
+
+    var hidesAny: Bool { rows.contains(where: \.isHidden) }
 
     func setHidden(_ isHidden: Bool, _ id: String) {
         prefs.setHidden(isHidden, id)
@@ -122,7 +134,15 @@ final class WheelSettingsModel {
     }
 
     func reset() {
-        prefs = WheelSlicePrefs()
+        prefs = shipped
+        note = nil
+    }
+
+    /// Ticks every slice of this kind's wheel; order and pins stay.
+    func showAll() {
+        var all = prefs
+        all.hidden = []
+        prefs = all
         note = nil
     }
 
@@ -180,6 +200,17 @@ struct WheelSettingsView: View {
                     .listStyle(.bordered(alternatesRowBackgrounds: true))
                     .frame(width: 300, height: 330)
                     HStack {
+                        Text(model.shownSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Show all") { model.showAll() }
+                            .controlSize(.small)
+                            .disabled(!model.hidesAny)
+                            .help("Ticks every format or tool for this kind of file. Reset to defaults goes back to the everyday set.")
+                    }
+                    .frame(width: 300)
+                    HStack {
                         Button("Reset to defaults") { model.reset() }
                             .disabled(model.isDefault)
                         Button("Use my most-used") { Task { await model.useMostUsed() } }
@@ -203,7 +234,7 @@ struct WheelSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text("Drag to reorder, untick to hide. ★ pins a slice to the inner ring when the wheel has two rings (more than 10 slices); on one ring pinned slices come first. Formats and tools added in a later version show up at the end. Each kind of file has its own wheels; a mix of kinds hides what any of them hides, in the default order. The command line and folder rules always list everything.")
+            Text("The formats wheels start with the everyday formats; the rest start unticked (tick one, or Show all). Drag to reorder, untick to hide. ★ pins a slice to the inner ring when the wheel has two rings (more than 10 slices); on one ring pinned slices come first. Formats and tools added in a later version show up at the end. Each kind of file has its own wheels; a mix of kinds hides what any of them hides, in the default order. The command line and folder rules always list everything.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
