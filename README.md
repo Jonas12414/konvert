@@ -12,6 +12,9 @@ General → Help) opens it any time. Menu bar → **How to use Konvert…** is t
 of file, the ways in, and the keys of the click wheel, Trim… and Rename…. It's built from Konvert's own lists, so a new
 format or tool shows up there by itself.
 
+**No Dock icon, no window.** Konvert lives only in the menu bar (the circular-arrows icon). Opening it again from
+Applications, Spotlight or Launchpad while it runs shows **How to use Konvert** (or brings an open Konvert window forward).
+
 **Permissions: none.** The gesture watches mouse drags (any app may) and reads the dragged files; it never sees what you
 type, so Konvert needs no Accessibility or Input Monitoring access. The welcome and Settings → General → Permissions say
 so. If a later version ever needs one, both explain which and offer a button that opens that page of System Settings;

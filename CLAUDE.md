@@ -189,6 +189,11 @@ ships without module files here.
   tools once ⌥ goes down), `AppModel` (each drop is a cancellable job, 4 files in parallel), `Toast` (click: cancel /
   reveal in Finder), `EscapeKey` (Esc hot key only while a job runs or the click wheel is up), `Settings` (`Prefs` keys;
   "Ways in" toggles `entryGesture`/`entryServices`/`entryMenuBarDrop`, default on). See docs/PLAN.md "T17e".
+  `KonvertApp`: `init` registers `NSStatusItem Preferred Position Item-0` = 420 pt from the right (a new status item
+  goes leftmost = behind the notch on a full menu bar, hidden; a ⌘-drag saves the real one). Reopen (Finder, Spotlight,
+  Launchpad while running) is an `kAEReopenApplication` handler in `AppDelegate` (SwiftUI never calls
+  `applicationShouldHandleReopen` on the adaptor): no window up → "How to use Konvert". Test: `osascript -e 'tell
+  application id "online.jonasjancke.konvert" to reopen'`.
   T17l: `ServiceProvider` (`NSApp.servicesProvider`, one `@objc <message>:userData:error:` per service, set at launch +
   `NSUpdateDynamicServices()`), `MenuBarDrop` (finds MenuBarExtra's status bar window by its `NSStatusBarButton`, registers
   it for file URLs and becomes its delegate, forwarding everything else to any previous delegate; ⌥ at the drop = tools),

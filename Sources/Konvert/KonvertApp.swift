@@ -5,6 +5,13 @@ import SwiftUI
 struct KonvertApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // A new status item goes leftmost, which on a notched MacBook with a full menu bar is behind the notch:
+        // macOS hides it and Konvert looks like it never opened. Until the icon is ⌘-dragged somewhere (AppKit then
+        // saves the real position under this key), start it this many points from the right edge, right of any notch.
+        UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position Item-0": 420.0])
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuContent(model: appDelegate.model)
@@ -45,6 +52,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // T17u/T17w: the welcome on a first install (once per version family), What's new once after an update
         // (menu bar → Show Welcome Again… / About Konvert any time).
         HelpWindows.shared.showAtLaunch()
+        // SwiftUI's app delegate keeps applicationShouldHandleReopen to itself, so the reopen event is taken here.
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReopen(_:withReplyEvent:)),
+                                                     forEventClass: AEEventClass(kCoreEventClass),
+                                                     andEventID: AEEventID(kAEReopenApplication))
+    }
+
+    /// Opening Konvert again (Finder, Spotlight, Launchpad) while it runs: a menu-bar app has no Dock icon or window,
+    /// so without this nothing visible happens. Shows "How to use Konvert", or brings an open window forward.
+    @objc private func handleReopen(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        let open = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
+        Log.app.info("reopen, \(open.count) window(s) open")
+        if open.isEmpty {
+            HelpWindows.shared.showCheatSheet()
+        } else {
+            NSApp.activate()
+            open.first?.makeKeyAndOrderFront(nil)
+        }
     }
 }
 
