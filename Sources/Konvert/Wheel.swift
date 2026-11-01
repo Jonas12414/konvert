@@ -342,24 +342,37 @@ final class WheelView: NSView {
 
     // MARK: drawing
 
+    /// Space between two tiles, between the rings, around the centre and inside the plate's rim.
+    private static let gap: CGFloat = 6
+    /// A tile's corner radius; less where the tile is too narrow for it (the inner corners on a ring of many slices).
+    private static let corner: CGFloat = 16
+
+    private func disc(_ center: CGPoint, _ radius: CGFloat) -> NSBezierPath {
+        NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard !labels.isEmpty else { return }
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let gap = Self.gap
 
+        // The plate the tiles sit on.
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 18
         shadow.shadowOffset = NSSize(width: 0, height: -4)
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
         shadow.set()
-        NSColor(calibratedWhite: 0.1, alpha: 0.94).setFill()
-        let outer = layout.outerRadius
-        NSBezierPath(ovalIn: NSRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)).fill()
+        NSColor(calibratedWhite: 0.07, alpha: 0.94).setFill()
+        disc(center, layout.outerRadius + gap / 2).fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        for ring in layout.rings where !ring.slices.isEmpty {
+        for (number, ring) in layout.rings.enumerated() where !ring.slices.isEmpty {
             let step = ring.step
-            let gap: CGFloat = ring.slices.count > 1 ? 0.015 : 0
+            // Half a gap in from the hole, the plate's rim and the middle between two rings.
+            let inner = (number == 0 ? ring.innerRadius : (layout.rings[number - 1].outerRadius + ring.innerRadius) / 2) + gap / 2
+            let outer = (number == layout.rings.count - 1 ? ring.outerRadius
+                : (ring.outerRadius + layout.rings[number + 1].innerRadius) / 2) - gap / 2
             let first = layout.labelCenter(of: ring.slices.lowerBound)
             let labelRadius = hypot(first.x, first.y)
             // Chord of one slice at the label radius: wider labels ("Strip metadata") wrap onto two lines.
@@ -371,11 +384,12 @@ final class WheelView: NSView {
                 let mid = layout.midAngle(of: index)
                 let isUnavailable = unavailable[index] != nil
                 let fill: NSColor = index == highlighted ? .controlAccentColor
-                    : isUnavailable ? NSColor(calibratedWhite: 0.12, alpha: 1)
-                    : index == waiting ? NSColor(calibratedWhite: 0.26, alpha: 1)
-                    : NSColor(calibratedWhite: 0.17, alpha: 1)
+                    : isUnavailable ? NSColor(calibratedWhite: 0.11, alpha: 1)
+                    : index == waiting ? NSColor(calibratedWhite: 0.27, alpha: 1)
+                    : NSColor(calibratedWhite: 0.18, alpha: 1)
                 fill.setFill()
-                sector(around: center, ring: ring, from: mid - step / 2 + gap, to: mid + step / 2 - gap).fill()
+                tile(around: center, inner: inner, outer: outer, from: mid - step / 2, to: mid + step / 2,
+                     whole: ring.slices.count == 1).fill()
 
                 let offset = layout.labelCenter(of: index)
                 drawLabel(labels[index], at: CGPoint(x: center.x + offset.x, y: center.y + offset.y),
@@ -392,9 +406,10 @@ final class WheelView: NSView {
             }
         }
 
-        NSColor(calibratedWhite: 0.07, alpha: 1).setFill()
-        let hole = layout.holeRadius - 5
-        NSBezierPath(ovalIn: NSRect(x: center.x - hole, y: center.y - hole, width: hole * 2, height: hole * 2)).fill()
+        // The centre (cancel) as a round tile of its own.
+        NSColor(calibratedWhite: 0.12, alpha: 1).setFill()
+        let hole = layout.holeRadius - gap / 2
+        disc(center, hole).fill()
         drawLabel(centerText, at: center, size: 11, weight: .medium, alpha: 0.75, maxWidth: hole * 2 - 8)
         if clickMode { drawHint(below: center.y - layout.outerRadius) }
     }
@@ -424,11 +439,53 @@ final class WheelView: NSView {
         return caption
     }
 
-    private func sector(around center: CGPoint, ring: WheelLayout.Ring, from start: CGFloat, to end: CGFloat) -> NSBezierPath {
+    /// One slice as a rounded tile: the ring between `inner` and `outer` from `start` to `end` (radians,
+    /// counter-clockwise), its straight sides half a gap in from the slice's edges (parallel, so two neighbours are a
+    /// gap apart all the way out) and each corner rounded by a circle touching both sides. `whole`: the ring's only
+    /// slice, a plain ring.
+    private func tile(around center: CGPoint, inner: CGFloat, outer: CGFloat, from start: CGFloat, to end: CGFloat,
+                      whole: Bool) -> NSBezierPath {
+        if whole {
+            let path = disc(center, outer)
+            path.append(disc(center, inner).reversed)
+            return path
+        }
         let degrees = { (radians: CGFloat) in radians * 180 / .pi }
+        let side = Self.gap / 2
+        let sine = sin((end - start) / 2)
+        // The largest corners that fit: the two on one arc must not overlap, nor the two on one side.
+        let room = (outer - inner) / 2 - 0.5
+        let outerCorner = max(0, min(Self.corner, room, 0.98 * (sine * outer - side) / (1 + sine)))
+        let innerCorner = max(0, min(Self.corner, room, sine < 1 ? 0.98 * (sine * inner - side) / (1 - sine) : room))
+        // Corner circles' centres (radius, angle), each `side + corner` from its straight side.
+        let outerRadius = outer - outerCorner, innerRadius = inner + innerCorner
+        let outerTurn = asin(min((side + outerCorner) / outerRadius, 1))
+        let innerTurn = asin(min((side + innerCorner) / innerRadius, 1))
+        func point(_ radius: CGFloat, _ angle: CGFloat) -> CGPoint {
+            CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
+        }
+        // Where a corner circle touches the straight side: its centre's distance along the side, `side` across.
+        func onSide(_ radius: CGFloat, turn: CGFloat, edge: CGFloat, inward: CGFloat) -> CGPoint {
+            let along = radius * cos(turn)
+            return CGPoint(x: center.x + along * cos(edge) - inward * side * sin(edge),
+                           y: center.y + along * sin(edge) + inward * side * cos(edge))
+        }
         let path = NSBezierPath()
-        path.appendArc(withCenter: center, radius: ring.outerRadius, startAngle: degrees(start), endAngle: degrees(end), clockwise: false)
-        path.appendArc(withCenter: center, radius: ring.innerRadius, startAngle: degrees(end), endAngle: degrees(start), clockwise: true)
+        path.move(to: onSide(innerRadius, turn: innerTurn, edge: start, inward: 1))
+        path.line(to: onSide(outerRadius, turn: outerTurn, edge: start, inward: 1))
+        path.appendArc(withCenter: point(outerRadius, start + outerTurn), radius: outerCorner,
+                       startAngle: degrees(start - .pi / 2), endAngle: degrees(start + outerTurn), clockwise: false)
+        path.appendArc(withCenter: center, radius: outer,
+                       startAngle: degrees(start + outerTurn), endAngle: degrees(end - outerTurn), clockwise: false)
+        path.appendArc(withCenter: point(outerRadius, end - outerTurn), radius: outerCorner,
+                       startAngle: degrees(end - outerTurn), endAngle: degrees(end + .pi / 2), clockwise: false)
+        path.line(to: onSide(innerRadius, turn: innerTurn, edge: end, inward: -1))
+        path.appendArc(withCenter: point(innerRadius, end - innerTurn), radius: innerCorner,
+                       startAngle: degrees(end + .pi / 2), endAngle: degrees(end - innerTurn + .pi), clockwise: false)
+        path.appendArc(withCenter: center, radius: inner,
+                       startAngle: degrees(end - innerTurn), endAngle: degrees(start + innerTurn), clockwise: true)
+        path.appendArc(withCenter: point(innerRadius, start + innerTurn), radius: innerCorner,
+                       startAngle: degrees(start + innerTurn + .pi), endAngle: degrees(start + 3 * .pi / 2), clockwise: false)
         path.close()
         return path
     }

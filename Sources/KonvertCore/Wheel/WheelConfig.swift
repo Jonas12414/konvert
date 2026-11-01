@@ -195,15 +195,37 @@ public struct WheelConfig: Codable, Equatable, Sendable {
         }
     }
 
-    /// What's stored, else the pre-T17t hidden formats, else the default wheels. Unreadable JSON → defaults.
+    /// The formats each kind's wheel starts without (Jonas, 2026-11-01): the wheel ships with what people pick most of
+    /// the time, the long tail starts unticked in Settings → Wheel, where a tick or "Show all" brings it back. Never a
+    /// kind's only way out (SRT ↔ VTT stay, archives keep Extract and ZIP); tools all start ticked.
+    public static let essentialsHidden: [WheelKind: Set<String>] = [
+        .image: ["avif", "tiff", "gif", "bmp", "jp2", "ico", "icns", "7z", "tar.gz"],
+        .pdf: ["7z", "tar.gz"],
+        .video: ["mp4-sdr", "webm", "mkv", "m4a", "wav", "avif", "7z", "tar.gz"],
+        .audio: ["aiff", "flac", "7z", "tar.gz"],
+        .document: ["rtf", "odt", "html", "7z", "tar.gz"],
+        .data: ["7z", "tar.gz"],
+        .archive: ["7z", "tar.gz", "tar.xz"],
+    ]
+
+    /// The wheels as they ship: `essentialsHidden` unticked, nothing reordered or pinned. "Reset to defaults" goes
+    /// back to this.
+    public static let essentials: WheelConfig = {
+        var config = WheelConfig()
+        for (kind, hidden) in essentialsHidden { config[.formats, kind] = WheelSlicePrefs(hidden: hidden) }
+        return config
+    }()
+
+    /// What's stored, else the pre-T17t hidden formats, else the wheels as they ship (`essentials`). Unreadable JSON →
+    /// `essentials`. Once anything is stored it wins as it is: a kind ticked back to everything stays that way.
     public static func load(from defaults: UserDefaults) -> WheelConfig {
         if let data = defaults.data(forKey: defaultsKey) {
-            return (try? JSONDecoder().decode(WheelConfig.self, from: data)) ?? WheelConfig()
+            return (try? JSONDecoder().decode(WheelConfig.self, from: data)) ?? .essentials
         }
         if let legacy = defaults.dictionary(forKey: legacyHiddenFormatsKey) as? [String: [String]] {
             return WheelConfig(legacyHidden: legacy)
         }
-        return WheelConfig()
+        return .essentials
     }
 
     /// Writes it (the old key stays as it was, for an older Konvert).

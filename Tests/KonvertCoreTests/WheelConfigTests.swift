@@ -25,7 +25,7 @@ private final class ThrowawayDefaults {
 @Suite struct WheelConfigTests {
     @Test func orderHideAndPinsPersist() throws {
         let store = try ThrowawayDefaults()
-        #expect(WheelConfig.load(from: store.defaults) == WheelConfig(), "nothing stored: the default wheels")
+        #expect(WheelConfig.load(from: store.defaults) == .essentials, "nothing stored: the wheels as they ship")
         var config = WheelConfig()
         config[.formats, .image] = WheelSlicePrefs(order: ["png", "jpg", "heic"], hidden: ["ico", "icns"])
         config[.tools, .pdf] = WheelSlicePrefs(order: ["split-pages", "compress"], pinned: ["split-pages"])
@@ -53,13 +53,51 @@ private final class ThrowawayDefaults {
     @Test func unreadableOrNewerStorageFallsBackSafely() throws {
         let store = try ThrowawayDefaults()
         store.defaults.set(Data("not json".utf8), forKey: WheelConfig.defaultsKey)
-        #expect(WheelConfig.load(from: store.defaults) == WheelConfig())
+        #expect(WheelConfig.load(from: store.defaults) == .essentials)
         // A later version with a kind this one doesn't know: the known kinds still load.
         let later = #"{"version":7,"formats":{"image":{"hidden":["ico"]},"hologram":{"hidden":["x"]}},"tools":{}}"#
         store.defaults.set(Data(later.utf8), forKey: WheelConfig.defaultsKey)
         let loaded = WheelConfig.load(from: store.defaults)
         #expect(loaded[.formats, .image].hidden == ["ico"])
         #expect(loaded.formats.keys.sorted() == ["image"])
+    }
+
+    /// The wheels as they ship (2026-11-01): the everyday formats on, the long tail unticked, no kind left without its
+    /// only way out; ticking a kind back to everything is stored and stays.
+    @Test func theWheelsShipWithTheEverydayFormats() throws {
+        for (kind, hidden) in WheelConfig.essentialsHidden {
+            for id in hidden { #expect(Format.with(id: id)?.id == id, "\(kind): \(id) is a real format id") }
+        }
+        #expect(WheelConfig.essentials.tools.isEmpty, "every tool starts ticked")
+        let filter = WheelFilter(config: .essentials)
+        let engine = ConversionEngine.shared
+        func wheel(_ ext: String) throws -> [String] {
+            let type = try #require(UTType(filenameExtension: ext))
+            return filter.visible(engine.formats(for: type) + engine.packFormats(forTypes: [type]), for: [type]).map(\.id)
+        }
+        let photo = try wheel("heic")
+        for id in ["jpg", "png", "pdf", "zip"] { #expect(photo.contains(id), "a photo keeps \(id)") }
+        for id in ["tiff", "bmp", "jp2", "ico", "icns", "gif", "7z", "tar.gz"] { #expect(!photo.contains(id), "a photo starts without \(id)") }
+        #expect(try wheel("pdf").contains("jpg"))
+        #expect(try wheel("srt").contains("vtt"), "subtitles keep their only conversion")
+        #expect(try wheel("zip").contains("extract"))
+        #expect(try wheel("docx").contains("pdf"))
+        #expect(!(try wheel("docx")).contains("odt"))
+        if MediaConverter.available {
+            let video = try wheel("mov")
+            #expect(video.contains("mp4") && video.contains("mp3"))
+            #expect(!video.contains("webm") && !video.contains("mkv"))
+            #expect(try wheel("wav").contains("mp3"))
+        }
+
+        // "Show all" on photos is stored; the other kinds keep the everyday set.
+        let store = try ThrowawayDefaults()
+        var config = WheelConfig.load(from: store.defaults)
+        config[.formats, .image].hidden = []
+        config.save(to: store.defaults)
+        let loaded = WheelConfig.load(from: store.defaults)
+        #expect(loaded[.formats, .image].hidden.isEmpty)
+        #expect(loaded[.formats, .video] == WheelConfig.essentials[.formats, .video])
     }
 
     /// Before T17t only formats could be hidden, per `FormatKind` (PDFs were documents): taken over once.

@@ -65,7 +65,14 @@ and its own tools wheel. **Settings → Wheel** shows one at a time, with a live
   simply come first;
 - **Use my most-used** puts the formats or tools you picked most for that kind (from the history) first, and pins the
   top six when the wheel has two rings. It only happens when you click it;
+- **Show all** ticks every format or tool for that kind at once;
 - **Reset to defaults** undoes all of it for that kind.
+
+**The format wheels start small.** Out of the box each wheel shows the everyday formats only: a photo gets PNG/JPG,
+HEIC, WebP, PDF and ZIP; a PDF gets JPG, PNG, Smaller, TXT and ZIP; a video MP4/MOV, GIF, MP3 and ZIP; audio MP3, M4A
+and WAV; a document PDF, DOCX and TXT. The rest (AVIF, TIFF, GIF, BMP, JPEG 2000, ICO, ICNS for photos; SDR MP4, WebM,
+MKV, M4A, WAV for videos; AIFF, FLAC; RTF, ODT, HTML; 7z, TAR.GZ, TAR.XZ) are in the list, unticked: tick one to bring it
+back, or **Show all**. Tools all start ticked.
 
 New formats and tools from a later version show up at the end, ticked. A selection that mixes kinds (a photo and a
 PDF) hides what either hides and keeps the default order. The command line and folder rules always offer everything.

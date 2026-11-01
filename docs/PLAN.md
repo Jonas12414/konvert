@@ -6,7 +6,8 @@ Fully offline and native. Tangerine is the benchmark: 188 conversions, 25 tools,
 purchase after 20 free actions.
 
 Name **Konvert**. Personal use only, not for sale (Jonas, 2026-10-25): no launch, rename, paywall or signing.
-No citrus name, and no look-alike icon or UI.
+No citrus name, and no look-alike icon. The wheel's rounded tiles (2026-11-01) were Jonas's call ("more like
+Tangerine, more rounded corners"); colours, icon and name stay Konvert's own.
 
 ## What Tangerine is made of (from its app bundle, v2.0.2)
 - Swift/SwiftUI menu-bar app (LSUIElement), macOS 13+, 5 MB binary, 117 MB bundle
@@ -579,6 +580,13 @@ folder-rule action. Core in `Sources/KonvertCore/Rename/`, UI-free and tested; t
   characters at a position, EXIF fields beyond the date (camera model, GPS place), a rename rule with the other modes.
 
 ## Wheel settings (T17t)
+- **Everyday formats first (Jonas, 2026-11-01):** "a lot of formats I will never use… just the main ones, what people
+  use 80–90 % of the time, but bring them back very fast". The wheels now ship as `WheelConfig.essentials`: per kind the
+  long tail starts unticked (photos: AVIF, TIFF, GIF, BMP, JPEG 2000, ICO, ICNS; videos: SDR MP4, WebM, MKV, M4A, WAV;
+  audio: AIFF, FLAC; documents: RTF, ODT, HTML; everywhere 7z and TAR.GZ, plus TAR.XZ for archives). Never a kind's only
+  way out. A photo's wheel went from 10–11 slices on up to two rings to 5; a video's from 9 to 4. Settings → Wheel:
+  "N of M ticked · Show all" under the list; "Reset to defaults" goes back to the essentials. Stored settings win as
+  they are (Jonas had none). Tools unchanged.
 - **Why:** each new tool (OCR, PDF tools, Trim, Speed, Rename) pushed slices onto an outer ring: a photo's ⇧⌥ wheel had
   11 slices on two rings, a PDF's 14. Before T17t, Settings could only hide formats, never tools, in a fixed order.
 - **Settings → Wheel** (its own tab; General only points to it): Formats (⇧) / Tools (⇧⌥), a kind of file (Photos and

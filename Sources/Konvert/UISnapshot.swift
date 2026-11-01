@@ -213,6 +213,13 @@ enum UISnapshot {
             writeFit(to: folder)
             return
         }
+        // KONVERT_UI_SNAPSHOT_ONLY=wheel draws just the wheels as they ship (essentials) and lists every kind's
+        // catalog against what the essentials show (seconds, no media).
+        if ProcessInfo.processInfo.environment["KONVERT_UI_SNAPSHOT_ONLY"] == "wheel" {
+            writeShippedWheels(to: folder)
+            writeWheelSettings(to: folder)
+            return
+        }
         let images = ["JPG", "PNG", "HEIC", "WebP", "PDF", "TIFF", "GIF", "ICO", "ICNS", "BMP"]
         // One file: the labels the app's wheel shows for one ("Scan → searchable PDF", T17v).
         let photoTools = ToolRegistry.shared.tools(forTypes: [.jpeg]).map { $0.label(for: 1) }
@@ -516,7 +523,9 @@ enum UISnapshot {
         }
 
         // The photo's tools wheel as it ships: two rings since Rename….
-        shoot(WheelConfig(), wheel: .tools, kind: .image, as: "settings-wheel-tools-photo-default")
+        shoot(.essentials, wheel: .tools, kind: .image, as: "settings-wheel-tools-photo-default")
+        // The photo's formats as they ship: the everyday ones ticked, the long tail not, "Show all" on.
+        shoot(.essentials, wheel: .formats, kind: .image, as: "settings-wheel-formats-photo-shipped")
         // Read QR and Text (OCR) hidden: back to one ring.
         var twoHidden = WheelConfig()
         twoHidden[.tools, .image] = WheelSlicePrefs(hidden: ["read-qr", "ocr-txt"])
@@ -831,6 +840,51 @@ enum UISnapshot {
             writeToast(ToastView(text: toast.text, style: toast.style, hint: toast.hint, showsUndo: toast.undo),
                        to: folder, as: toast.name)
         }
+    }
+
+    // MARK: wheels as they ship
+
+    /// `wheel-shipped.txt`: per kind, the whole formats catalog (hidden ones in brackets) and the sample file's wheel
+    /// under `WheelConfig.essentials`; PNGs of those wheels, a few in states (armed, waiting, greyed, click mode), and
+    /// one with everything shown (two rings).
+    private static func writeShippedWheels(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = ConversionEngine.shared
+        let filter = WheelFilter(config: .essentials)
+        var lines: [String] = []
+        for kind in WheelKind.allCases {
+            let hidden = WheelConfig.essentials[.formats, kind].hidden
+            let catalog = engine.catalog(for: kind).map { hidden.contains($0.id) ? "[\($0.name)]" : $0.name }
+            let wheel = filter.formats(engine.sampleWheel(for: kind), for: [kind.sampleType]).items.map(\.name)
+            lines.append("\(kind.rawValue): catalog \(catalog.joined(separator: ", "))")
+            lines.append("  \(kind.sampleTitle) wheel (\(wheel.count)): \(wheel.joined(separator: ", "))")
+            let view = wheelView(wheel, caption: "1 file", unavailable: [:])
+            view.simulateHover(0)
+            write(view, to: folder, as: "shipped-\(kind.rawValue)")
+        }
+        try? (lines.joined(separator: "\n") + "\n")
+            .write(to: folder.appendingPathComponent("wheel-shipped.txt"), atomically: true, encoding: .utf8)
+        let photo = filter.formats(engine.sampleWheel(for: .image), for: [.jpeg]).items.map(\.name)
+        let pending = wheelView(photo, caption: "1 file", unavailable: [:])
+        pending.simulateHover(0, then: 1)
+        write(pending, to: folder, as: "state-photo-waiting")
+        let video = filter.formats(engine.sampleWheel(for: .video), for: [.quickTimeMovie]).items.map(\.name)
+        let silent = Dictionary(uniqueKeysWithValues: video.indices.filter { ["MP3", "M4A", "WAV"].contains(video[$0]) }
+            .map { ($0, "no audio track") })
+        let greyed = wheelView(video, caption: "1 file", unavailable: silent)
+        greyed.simulateHover(silent.keys.min())
+        write(greyed, to: folder, as: "state-silent-video-greyed")
+        let click = wheelView(photo, caption: "1 file", unavailable: [:], clickMode: true)
+        click.simulateClickMode(hovering: 1)
+        write(click, to: folder, as: "state-photo-click-mode")
+        let everything = WheelFilter().formats(engine.sampleWheel(for: .image), for: [.jpeg]).items.map(\.name)
+        let all = wheelView(everything, caption: "1 file", unavailable: [:])
+        all.simulateHover(everything.count - 1)
+        write(all, to: folder, as: "state-photo-everything-two-rings")
+        let tools = ToolRegistry.shared.tools(forTypes: [.pdf]).map { $0.label(for: 1) }
+        let pdfTools = wheelView(tools, caption: "Tools · 1 file", unavailable: [:])
+        pdfTools.simulateHover(2)
+        write(pdfTools, to: folder, as: "state-pdf-tools-two-rings")
     }
 
     private static func writeSlideshow(to folder: URL) {

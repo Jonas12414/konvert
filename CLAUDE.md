@@ -162,6 +162,10 @@ ships without module files here.
   `arranged`, `move`, `setPinned`, `usingMostUsed`), `WheelConfig` (versioned JSON in UserDefaults `wheelConfig`, takes
   over the old `hiddenFormats`; `load(from:)`/`save(to:)` take the UserDefaults, tests pass a throwaway suite),
   `WheelUsage` (picks per wheel/kind/id from `HistoryEntry`s: one per batch, no rule or cancelled runs).
+  `WheelConfig.essentials` (2026-11-01): the wheels as they ship, `essentialsHidden` per kind = the long-tail formats
+  unticked (never a kind's only way out: SRT ↔ VTT, Extract stay); `load` falls back to it when nothing is stored or the
+  JSON is unreadable; once anything is stored that wins as is. Settings: "Reset to defaults" = essentials, "Show all"
+  clears the kind's hidden set. `WheelFilter()` with no config still shows everything (the snapshot and tests use it).
   `WheelLayout(sliceCount:pinned:)`: pinned slices = the inner ring (3–8, ≤ 14 outside); catalogs per kind:
   `ConversionEngine.catalog(for: WheelKind)` / `sampleWheel(for:)`, `ToolRegistry.catalog(for:)` / `sampleWheel(for:)`.
 - `FinderService.swift`: `KonvertService` (the three Finder services: `NSMessage`, menu title, `NSSendFileTypes`; must match
@@ -189,6 +193,10 @@ ships without module files here.
   tools once ⌥ goes down), `AppModel` (each drop is a cancellable job, 4 files in parallel), `Toast` (click: cancel /
   reveal in Finder), `EscapeKey` (Esc hot key only while a job runs or the click wheel is up), `Settings` (`Prefs` keys;
   "Ways in" toggles `entryGesture`/`entryServices`/`entryMenuBarDrop`, default on). See docs/PLAN.md "T17e".
+  `WheelView.tile` draws each slice as a rounded tile (16 pt corners, clamped where narrow; straight sides half of a
+  6 pt gap in from the slice's edges, so neighbours, rings and the centre are 6 pt apart) on a dark plate; a ring's only
+  slice is a plain ring. `KONVERT_UI_SNAPSHOT_ONLY=wheel` draws the shipped wheels, a few states and Settings → Wheel,
+  and writes `wheel-shipped.txt` (every kind's catalog, hidden ones in brackets, and its sample wheel).
   `KonvertApp`: `init` registers `NSStatusItem Preferred Position Item-0` = 420 pt from the right (a new status item
   goes leftmost = behind the notch on a full menu bar, hidden; a ⌘-drag saves the real one). Reopen (Finder, Spotlight,
   Launchpad while running) is an `kAEReopenApplication` handler in `AppDelegate` (SwiftUI never calls
@@ -386,7 +394,8 @@ them). See
 - Folder rules: no default rules, ever; never suggest Jonas's Desktop `0 Inbox` or `A`–`H` folders (the downloads
   sorter owns them). Tests and manual runs watch temp folders only (`Fixture.directory()`, `konvert-cli watch`), with
   `RuleStore`/`HistoryLog` on injected paths and `FolderTrash` for the Trash. Rules only take a folder's own files.
-- Never name or style it like Tangerine.
+- Never name it like Tangerine or copy its icon or colours. The rounded tiles of the wheel (2026-11-01) were Jonas's
+  call ("more like Tangerine, more rounded corners"); that's as far as the likeness goes.
 - Release kit (T17w): never run codesign, notarytool or stapler from a script or a worker; `make_dmg.sh` only prints
   them. Every executable in `Vendor/Tools` needs a `LICENSES/*.txt` with it in `Applies-To` (`package_app.sh` checks via
   `konvert-cli licenses --check`). The What's new and welcome tests use a throwaway UserDefaults suite in the temp folder.
