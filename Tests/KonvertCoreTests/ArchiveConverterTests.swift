@@ -39,8 +39,12 @@ import UniformTypeIdentifiers
         return result
     }
 
+    /// Fixtures are written like Konvert writes archives, without Finder metadata: files here carry xattrs
+    /// (`com.apple.provenance`), which bsdtar would add as `._` entries ahead of the ones a test names.
     func tar(_ arguments: [String], in directory: URL) async throws {
-        try await Tools.run(ArchiveConverter.tarPath, ["-C", directory.path] + arguments, environment: SafeExtraction.environment)
+        let clean = arguments.first == "-c" ? ["--no-mac-metadata"] : []
+        try await Tools.run(ArchiveConverter.tarPath, ["-C", directory.path] + clean + arguments,
+                            environment: SafeExtraction.environment)
     }
 
     // MARK: wheel
