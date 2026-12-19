@@ -309,7 +309,7 @@ final class TarStreamWriter {
         }
         try reader.skip(Self.padding(size))
         fchmod(fd, (mode & 0o777) | 0o600)
-        var times = [timespec(tv_sec: Int(mtime), tv_nsec: 0), timespec(tv_sec: Int(mtime), tv_nsec: 0)]
+        var times = [Self.timeSpec(mtime), Self.timeSpec(mtime)]
         futimens(fd, &times)
     }
 
@@ -449,8 +449,14 @@ final class TarStreamWriter {
         return result
     }
 
+    /// Whole seconds. A time that fits no Int (an archive can claim 2^63 - 1, which rounds up as a Double) would trap in
+    /// `Int(_:)` and take the app down; such a file gets 1970 instead.
+    static func timeSpec(_ mtime: Double) -> timespec {
+        timespec(tv_sec: Int(exactly: mtime.rounded(.towardZero)) ?? 0, tv_nsec: 0)
+    }
+
     static func setTime(path: String, _ mtime: Double) {
-        var times = [timespec(tv_sec: Int(mtime), tv_nsec: 0), timespec(tv_sec: Int(mtime), tv_nsec: 0)]
+        var times = [timeSpec(mtime), timeSpec(mtime)]
         utimensat(AT_FDCWD, path, &times, AT_SYMLINK_NOFOLLOW)
     }
 

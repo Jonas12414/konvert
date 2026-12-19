@@ -364,6 +364,36 @@ import UniformTypeIdentifiers
         #expect(try fm.contentsOfDirectory(atPath: out.path).isEmpty)
     }
 
+    /// A modification time of 2^63 - 1 seconds crashed the app (the Double doesn't fit an Int).
+    @Test func absurdModificationTimesDontCrash() async throws {
+        func block(_ name: String, type: Character, _ content: String) -> Data {
+            var header = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, at offset: Int) { header.replaceSubrange(offset..<(offset + text.utf8.count), with: text.utf8) }
+            put(name, at: 0)
+            put("0000644", at: 100)
+            put("0000000", at: 108)
+            put("0000000", at: 116)
+            put(String(format: "%011o", content.utf8.count), at: 124)
+            put("00000000000", at: 136)
+            put("        ", at: 148)
+            put(String(type), at: 156)
+            put("ustar\u{0}00", at: 257)
+            put(String(format: "%06o\u{0} ", header.reduce(0) { $0 + Int($1) }), at: 148)
+            let padding = Int(TarStreamWriter.padding(Int64(content.utf8.count)))
+            return Data(header) + Data(content.utf8) + Data(count: padding)
+        }
+        let dir = try Fixture.directory()
+        let archive = dir.appendingPathComponent("time.tar")
+        try (block("pax", type: "x", "29 mtime=9223372036854775807\n") + block("a.txt", type: "0", "hi") + Data(count: 1024))
+            .write(to: archive)
+        let file = try await engine.convert(archive, to: .extract)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "hi")
+
+        #expect(TarStreamWriter.timeSpec(1_700_000_000.9).tv_sec == 1_700_000_000)
+        #expect(TarStreamWriter.timeSpec(-5).tv_sec == -5)
+        for absurd in [Double(Int64.max), -1e300, .infinity, .nan] { #expect(TarStreamWriter.timeSpec(absurd).tv_sec == 0) }
+    }
+
     // MARK: tar stream parsing
 
     @Test func tarHeaderFields() {
