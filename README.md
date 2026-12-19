@@ -5,7 +5,7 @@ Fully offline. Build, test and architecture: `CLAUDE.md`; plan and decisions: `d
 
 ## Install
 
-Download `Konvert-<version>.dmg` from the Releases page, open it and drag Konvert to Applications. Needs an Apple
+Download `Konvert-<version>.dmg` from the Releases page, open it and drag Konvert to Applications. Needs macOS 14 or newer on an Apple
 Silicon Mac. The app is not notarized by Apple yet, so macOS blocks the first launch: right-click Konvert → **Open** →
 **Open**, or run `xattr -dr com.apple.quarantine /Applications/Konvert.app` once.
 
