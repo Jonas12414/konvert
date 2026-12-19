@@ -3,6 +3,18 @@
 A native macOS menu-bar file converter: pick a format on a wheel and the converted file lands next to the original.
 Fully offline. Build, test and architecture: `CLAUDE.md`; plan and decisions: `docs/PLAN.md`.
 
+## Install
+
+Download `Konvert-<version>.dmg` from the Releases page, open it and drag Konvert to Applications. Needs macOS 14 or newer on an Apple
+Silicon Mac. The app is not notarized by Apple yet, so macOS blocks the first launch: right-click Konvert → **Open** →
+**Open**, or run `xattr -dr com.apple.quarantine /Applications/Konvert.app` once.
+
+Images, PDFs, documents, archives, data files, OCR, scans, rename and folder rules work out of the box. Video and
+audio conversion (and the trim and speed tools) need ffmpeg: `brew install ffmpeg`. Konvert greys out what it can't do.
+Word and Excel files to PDF use LibreOffice if you have it installed.
+
+Build it yourself (no Xcode, only the Command Line Tools): `Scripts/install.sh`.
+
 ## How to use
 
 **First launch** opens a short welcome: the gesture as a live demo, the other ways in, and what you can make your own
