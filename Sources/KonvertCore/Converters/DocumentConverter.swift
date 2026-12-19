@@ -1,11 +1,32 @@
 import AppKit
+import os
 import UniformTypeIdentifiers
 
 /// Text documents via AppKit's importers (Word, RTF, ODT, HTML, web archives), Markdown via
 /// Foundation's parser, plain text/code/data as typeset text, and SVG via NSImage's native renderer.
 /// Everything here takes well under a second; Office decks/sheets and iWork are out of scope.
+/// Exception: Word/ODT → PDF goes through LibreOffice when it's installed (Word-like pagination, floating
+/// images, tables); the text layout below is the fallback when it's missing or fails on a file.
 public struct DocumentConverter: Converter {
-    public init() {}
+    public let office: OfficeConverter
+
+    public init(office: OfficeConverter = OfficeConverter()) {
+        self.office = office
+    }
+
+    private static let log = Logger(subsystem: "online.jonasjancke.konvert", category: "convert")
+
+    /// True when `format` from a file of `type` will be rendered by LibreOffice rather than TextKit.
+    public func usesLibreOffice(for type: UTType, to format: Format) -> Bool {
+        Self.source(for: type).map { usesLibreOffice($0, to: format) } ?? false
+    }
+
+    func usesLibreOffice(_ source: Source, to format: Format) -> Bool {
+        guard format == .pdf, case .rich(let documentType, _) = source,
+              documentType == .officeOpenXML || documentType == .docFormat || documentType == .openDocument
+        else { return false }
+        return office.isAvailable
+    }
 
     enum Source: Sendable {
         /// `fromDocument`: use the file's own paper size and margins (Word, RTF, ODT).
@@ -47,6 +68,14 @@ public struct DocumentConverter: Converter {
         guard let type = ConversionEngine.contentType(of: request.input), let source = Self.source(for: type) else {
             throw ConversionError.unsupported(request.input.lastPathComponent)
         }
+        if usesLibreOffice(source, to: request.format) {
+            do {
+                return try await office.convert(request)
+            } catch {
+                try Task.checkCancellation()
+                Self.log.error("LibreOffice failed on \(request.input.lastPathComponent, privacy: .public), using the text layout: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         if case .rich(let documentType, _) = source, documentType == .html || documentType == .webArchive {
             // The HTML importer runs WebKit and must be called on the main thread.
             try await MainActor.run { try Self.convertNow(request, source: source) }
@@ -64,7 +93,9 @@ public struct DocumentConverter: Converter {
         let title = request.input.deletingPathExtension().lastPathComponent
         switch request.format {
         case .pdf:
-            try PagedText.renderPDF(text, layout: layout, title: title, to: request.output)
+            var chunked = false
+            if case .plainText = source { chunked = true }
+            try PagedText.renderPDF(text, layout: layout, title: title, chunked: chunked, to: request.output)
         case .txt:
             try text.string.write(to: request.output, atomically: false, encoding: .utf8)
         default:

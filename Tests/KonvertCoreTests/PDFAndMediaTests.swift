@@ -115,9 +115,51 @@ struct MediaConverterTests {
         return url
     }
 
+    /// The slices that need nothing beyond ffmpeg itself; WebM, SDR MP4 and MKV depend on its encoders
+    /// (`SmallerFilesTests.MediaTests.slicesWhoseEncoderIsMissingAreHidden` pins the full list).
+    static let basic: [Format] = [.mp4, .mov, .gif, .mp3, .m4a, .wav, .aiff, .flac]
+
     @Test func videoAndAudioOffers() async throws {
-        #expect(engine.formats(for: [try await clip("a.mov")]) == [.mp4, .gif, .mp3, .m4a, .wav])
+        #expect(engine.formats(for: [try await clip("a.mov")]).filter(Self.basic.contains) == [.mp4, .gif, .mp3, .m4a, .wav])
         #expect(engine.formats(for: [try await tone("a.wav")]) == [.mp3, .m4a, .aiff, .flac])
+    }
+
+    @Test func silentVideoOffersNoAudioTargets() async throws {
+        let url = try Fixture.directory().appendingPathComponent("silent.mp4")
+        try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                                       "-i", "testsrc=duration=1:size=160x120:rate=10", "-c:v", "libx264",
+                                       "-pix_fmt", "yuv420p", "-an", url.path])
+        #expect(await MediaProbeCache.ffprobe(url) == MediaStreams(hasAudio: false, hasVideo: true))
+        // The wheel shows every slice at once (by type) and greys out the audio ones when the probe answers
+        // (and SDR MP4: this clip isn't HDR).
+        #expect(engine.formats(for: [url]).filter(Self.basic.contains) == [.mov, .gif, .mp3, .m4a, .wav])
+        #expect(await engine.unavailableFormats(for: [url]).filter { $0.key != .sdrMP4 }
+            == [.mp3: "no audio track", .m4a: "no audio track", .wav: "no audio track"])
+        #expect(await engine.availableFormats(for: [url]).filter(Self.basic.contains) == [.mov, .gif])
+        // A video with sound keeps them; a silent + a sounding selection offers only the shared formats.
+        let loud = try await clip("loud.mp4")
+        #expect(await engine.availableFormats(for: [loud]).contains(.mp3))
+        #expect(await !engine.availableFormats(for: [url, loud]).contains(.mp3))
+    }
+
+    @Test func audioOnlyMP4OffersNoVideoTargetsOrTools() async throws {
+        let url = try Fixture.directory().appendingPathComponent("voice memo.mp4")
+        try await Tools.run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                                       "-i", "sine=frequency=440:duration=1", "-c:a", "aac", url.path])
+        #expect(await MediaProbeCache.ffprobe(url) == MediaStreams(hasAudio: true, hasVideo: false))
+        #expect(await engine.availableFormats(for: [url]) == [.mp3, .m4a, .wav])
+        let unavailable = await engine.unavailableFormats(for: [url])
+        #expect(unavailable[.gif] == "no video track" && unavailable[.mov] == "no video track")
+        // Its own format isn't ruled out: with a real video, MP4 is still offered (and the MP4 itself skipped).
+        let movie = try await clip("movie.mov")
+        #expect(await engine.availableFormats(for: [url, movie]).contains(.mp4))
+
+        let registry = ToolRegistry.shared
+        let tools = registry.tools(for: [url]).map(\.id)
+        #expect(!tools.isEmpty)
+        // Every tool but Rename… (T17s), which doesn't care about the picture.
+        #expect(await registry.unavailableTools(for: [url]).keys.sorted() == tools.filter { $0 != "rename" }.sorted())
+        #expect(await registry.unavailableTools(for: [movie]).isEmpty)
     }
 
     @Test func movToMP4IsALosslessRewrap() async throws {

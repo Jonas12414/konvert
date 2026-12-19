@@ -115,10 +115,10 @@ import Testing
         #expect(try NSAttributedString(url: odt, options: [:], documentAttributes: nil).string.contains("Round trip"))
     }
 
-    @Test func codeAndDataFilesOnlyOfferPDF() throws {
-        #expect(engine.formats(for: [try write("{\"a\": 1}", as: "json")]) == [.pdf])
+    @Test func codeFilesOnlyOfferPDFDataFilesAlsoTheirDataFormats() throws {
+        #expect(engine.formats(for: [try write("{\"a\": 1}", as: "json")]) == [.csv, .xlsx, .pdf])
         #expect(engine.formats(for: [try write("print(1)", as: "py")]) == [.pdf])
-        #expect(engine.formats(for: [try write("a,b\n1,2", as: "csv")]) == [.pdf])
+        #expect(engine.formats(for: [try write("a,b\n1,2", as: "csv")]) == [.xlsx, .json, .pdf])
     }
 
     @Test func plainTextOffersDocumentFormats() throws {
@@ -172,5 +172,53 @@ import Testing
         let text = NSAttributedString(string: "x", attributes: [.foregroundColor: NSColor.textColor])
         let color = PagedText.printReady(text).attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         #expect(color == NSColor.black)
+    }
+
+    // MARK: large plain text (#88)
+
+    func csv(megabytes: Int) -> String {
+        var out = "id,name,email,amount,note\n"
+        var row = 0
+        while out.utf8.count < megabytes * 1_000_000 {
+            out += "\(row),Customer \(row),customer\(row)@example.com,\(Double(row) * 1.37),some free text note for row \(row)\n"
+            row += 1
+        }
+        return out + "LAST-ROW-MARKER\n"
+    }
+
+    /// The pagination hang (#88) shows as the time limit. The 30 s budget is a performance check (`KONVERT_PERF=1`):
+    /// 12 s on a quiet run, 20 s with the Mac loaded.
+    @Test(.timeLimit(.minutes(5))) func tenMegabyteCSVToPDFFinishesWithinBudget() async throws {
+        let file = try write(csv(megabytes: 10), as: "csv", name: "big")
+        let started = Date()
+        let output = try await engine.convert(file, to: .pdf)
+        let seconds = Date().timeIntervalSince(started)
+        print("10 MB CSV -> PDF: \(String(format: "%.1f", seconds)) s")
+        if Fixture.checksPerformance { #expect(seconds < 30, "took \(seconds) s") }
+        let document = try pdf(output)
+        #expect(document.pageCount > 100)
+        #expect(document.page(at: document.pageCount - 1)?.string?.contains("LAST-ROW-MARKER") == true)
+        #expect(document.page(at: 0)?.string?.hasPrefix("id,name,email") == true)
+    }
+
+    @Test func chunkedLayoutMatchesSingleStorageLayout() throws {
+        // Window size is 120k characters, so 500k characters crosses several window boundaries.
+        let style = NSMutableParagraphStyle()
+        style.lineHeightMultiple = 1.1
+        let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular)
+        var string = ""
+        var row = 0
+        while string.count < 500_000 { string += "line \(row) " + String(repeating: "x", count: row % 150) + "\n"; row += 1 }
+        let text = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.black])
+        let dir = try Fixture.directory()
+        let single = dir.appendingPathComponent("single.pdf"), chunk = dir.appendingPathComponent("chunk.pdf")
+        try PagedText.renderPDF(text, layout: .compact, title: "t", chunked: false, to: single)
+        try PagedText.renderPDF(text, layout: .compact, title: "t", chunked: true, to: chunk)
+        let a = try pdf(single), b = try pdf(chunk)
+        #expect(a.pageCount > 20)
+        #expect(a.pageCount == b.pageCount)
+        for index in 0..<a.pageCount {
+            #expect(a.page(at: index)?.string == b.page(at: index)?.string, "page \(index) differs")
+        }
     }
 }
