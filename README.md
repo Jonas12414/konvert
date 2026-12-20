@@ -269,3 +269,7 @@ table; without `--dry-run` it renames (and refuses while anything is red; `--num
 - **SDR MP4** (⇧ wheel, iPhone HDR videos): tone-maps HLG/Dolby Vision/HDR10 to normal SDR H.264, for players and
   apps that show HDR washed out or too dark. Greyed out for videos that aren't HDR.
 - These slices appear when the installed ffmpeg has the encoders (Homebrew's does: libsvtav1, libvpx-vp9, libopus).
+
+## License
+
+MIT (see `LICENSE`). Bundled third-party tools keep their own licences, listed in `LICENSES/`.

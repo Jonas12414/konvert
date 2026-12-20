@@ -14,7 +14,7 @@ APP_NAME=${APP_NAME:-Konvert}
 BUNDLE_ID=${BUNDLE_ID:-online.jonasjancke.konvert}
 MACOS_MIN_VERSION=${MACOS_MIN_VERSION:-14.0}
 APP_IDENTITY=${APP_IDENTITY:-}
-SOURCE_OFFER_URL=${SOURCE_OFFER_URL:-https://example.invalid/konvert/source}
+SOURCE_OFFER_URL=${SOURCE_OFFER_URL:-https://github.com/Jonas12414/konvert}
 
 "$ROOT/Scripts/swift.sh" build -c "$CONF" --product "$APP_NAME"
 "$ROOT/Scripts/swift.sh" build -c "$CONF" --product konvert-cli
